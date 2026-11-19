@@ -74,7 +74,7 @@ class ConsumableSerializer(FlowSerializer):
     flowRate = serializers.FloatField(min_value=0)
     unit = serializers.CharField()
 
-class MaterialSerializer(FlowSerializer):
+class WeldMaterialSerializer(FlowSerializer):
     weight = serializers.FloatField(min_value=0)
 
 class ProcessSerializer(serializers.Serializer):
@@ -90,7 +90,7 @@ class SupplyChainRequestSerializer(serializers.Serializer):
     country = serializers.CharField()
     laserPowerkW = serializers.FloatField(min_value=0)
     weldingStationPowerkW = serializers.FloatField(min_value=0)
-    materials = MaterialSerializer(many=True)
+    materials = WeldMaterialSerializer(many=True)
     consumables = ConsumableSerializer(many=True)
     preprocesses = ProcessListSerializer(required=False, default=list)
     postprocesses = ProcessListSerializer(required=False, default=list)
@@ -176,7 +176,7 @@ class WeldStationSerializer(ExperimentSerializer):
     cycleTime = serializers.FloatField(min_value=0.1)
     scrapRate = serializers.FloatField(min_value=0, max_value=0.99)
     recyclability = serializers.CharField()
-    materials = MaterialSerializer(many=True)
+    materials = WeldMaterialSerializer(many=True)
     productivity = KpiSerializer(many=True)
     capex = serializers.IntegerField(min_value=1, required=False)
     manufacturer = CompanySerializer()
