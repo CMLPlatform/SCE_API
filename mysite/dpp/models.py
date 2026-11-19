@@ -843,6 +843,10 @@ class ProductExchange(Exchange):
     """Represents the input or output of a product by an activity."""
     product = models.ForeignKey(Flow, on_delete=models.CASCADE, related_name='exchanged_by')
     process = models.ForeignKey(Activity, on_delete=models.CASCADE, related_name='prod_exchanges')
+    generated_from = models.OneToOneField(
+        "self", blank=True, null=True, on_delete=models.CASCADE,
+        related_name="generated_waste_exchange",
+    )
     FLOW_TYPES = {
         'prod': 'Component (part of the product)',
         'cons': 'Consumable',
@@ -871,8 +875,105 @@ class ProductExchange(Exchange):
             else:
                 self.type = 'waste'
         
-        self.clean()
-        super().save(*args, **kwargs)
+        with transaction.atomic():
+            self.clean()
+            super().save(*args, **kwargs)
+            if self.direction == 'in' and self.type == 'cons':
+                self._ensure_waste_treatment_market()
+            else:
+                generated_waste = ProductExchange.objects.filter(
+                    generated_from=self
+                ).select_related("product").first()
+                if generated_waste:
+                    waste = generated_waste.product
+                    generated_waste.delete()
+                    self._cleanup_waste_treatment_market(waste)
+
+    @staticmethod
+    def _cleanup_waste_treatment_market(waste):
+        if ProductExchange.objects.filter(
+            product=waste, direction="out", type="waste"
+        ).exists():
+            return
+        market = BackgroundProcess.objects.filter(
+            prod_exchanges__product=waste,
+            prod_exchanges__direction="in",
+            prod_exchanges__type="waste",
+        ).first()
+        if not market:
+            return
+        if ProductExchange.objects.filter(product=waste).exclude(
+            process=market
+        ).exists():
+            return
+
+        service_id = market.functional_flow_id
+        market.delete()
+        ProductModel.objects.filter(pk=service_id).delete()
+        SecondaryProduct.objects.filter(pk=waste.pk).delete()
+
+    def _ensure_waste_treatment_market(self):
+        consumable = self.product.model
+        waste, _ = SecondaryProduct.objects.get_or_create(
+            name=f"waste {consumable.name}",
+            unit=consumable.unit,
+            defaults={"is_waste": True},
+        )
+        if not waste.is_waste:
+            waste.is_waste = True
+            waste.save(update_fields=["is_waste"])
+
+        service, _ = ProductModel.objects.get_or_create(
+            name=f"waste treatment service for {waste.name}",
+            unit=waste.unit,
+        )
+        market, _ = BackgroundProcess.objects.get_or_create(
+            functional_flow=service,
+            defaults={"name": f"market for waste treatment: {waste.name}"},
+        )
+        generated_waste = ProductExchange.objects.filter(
+            generated_from=self
+        ).select_related("product").first()
+        if generated_waste:
+            old_waste = generated_waste.product
+            generated_waste.process = self.process
+            generated_waste.product = waste
+            generated_waste.amount = self.amount
+            generated_waste.direction = "out"
+            generated_waste.type = "waste"
+            generated_waste.save(
+                update_fields=["process", "product", "amount", "direction", "type"]
+            )
+            if old_waste.pk != waste.pk:
+                self._cleanup_waste_treatment_market(old_waste)
+        else:
+            ProductExchange.objects.update_or_create(
+                process=self.process,
+                product=waste,
+                direction="out",
+                defaults={
+                    "amount": self.amount,
+                    "type": "waste",
+                    "generated_from": self,
+                },
+            )
+        ProductExchange.objects.get_or_create(
+            process=market,
+            product=waste,
+            direction="in",
+            defaults={"amount": 1, "type": "waste"},
+        )
+
+    def delete(self, *args, **kwargs):
+        generated_waste = ProductExchange.objects.filter(
+            generated_from=self
+        ).select_related("product").first()
+        waste = generated_waste.product if generated_waste else None
+        with transaction.atomic():
+            result = super().delete(*args, **kwargs)
+            if waste:
+                self._cleanup_waste_treatment_market(waste)
+        return result
 
     def __str__(self):
         return f"{self.direction}: {self.amount} {self.product.model.unit} {self.product}"

@@ -90,7 +90,7 @@ class EmissionSerializer(serializers.ModelSerializer):
 class ProductExchangeSerializer(serializers.ModelSerializer):
     class Meta:
         model = ProductExchange
-        exclude = ['process']
+        exclude = ['process', 'generated_from']
 
 class EnvExchangeSerializer(serializers.ModelSerializer):
     substance = EmissionSerializer(read_only=True)

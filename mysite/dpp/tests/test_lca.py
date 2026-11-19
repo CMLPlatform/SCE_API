@@ -17,13 +17,14 @@ from types import SimpleNamespace
 from unittest.mock import Mock, MagicMock, patch
 from ..models import (
     BackgroundProcess, CONVERSIONS, EnvExchange, IndicatorSet, ProductExchange,
-    ProductModel, Transport,
+    ProductModel, SecondaryProduct, Transport,
 )
 from dpp.lca import (
     EXCLUDED_METHODS, BIOSPHERE, ECOINVENT, BAFU_DB, BONSAI_DB,
     setup_project, ensure_methods, make_transport_exchange, select_supply_chain,
     convert_dpp_to_brightway, convert_brightway_to_background, lca_calculations,
-    create_supply_chain_lca,
+    create_supply_chain_lca, find_waste_treatment, _assign_waste_treatment_markets,
+    _find_waste_treatment_market,
 )
 
 # ---------------------------------------------------------------------------
@@ -247,6 +248,22 @@ class TestSelectSupplyChain(TestCase):
         assert upstream_proc in result
         assert len(result) == 2
 
+    def test_waste_flow_traverses_its_treatment_market(self):
+        root_proc = make_process(pk=1)
+        waste_flow = SimpleNamespace(id=20)
+        waste_exchange = MagicMock()
+        waste_exchange.product = waste_flow
+        root_proc.prod_exchanges.all.return_value = [waste_exchange]
+        root_flow = make_flow(pk=10, produced_by=root_proc)
+
+        market = make_process(pk=2)
+        market.prod_exchanges.all.return_value = []
+        with patch("dpp.lca._find_waste_treatment_market", return_value=market):
+            result = select_supply_chain(root_flow)
+
+        assert root_proc in result
+        assert market in result
+
     def test_cycle_is_not_infinite(self):
         """Visited-set prevents infinite loops on circular references."""
         proc = make_process(pk=1)
@@ -369,6 +386,91 @@ class TestConvertDppToBrightway(TestCase):
 
         tech_excs = [e for e in result[("db", 1)]["exchanges"] if e["type"] == "technosphere"]
         assert len(tech_excs) == 0
+
+    def test_waste_direction_is_inverted_and_uses_its_treatment_market(self):
+        proc = make_process(pk=1, unit="kg")
+        market = make_process(pk=2, unit="kg", database=BAFU_DB)
+        market.db_code = "matched-treatment"
+        waste_exchange = MagicMock()
+        waste_exchange.direction = "out"
+        waste_exchange.type = "waste"
+        waste_exchange.amount = 2.5
+        waste_exchange.product.model.unit = "kg"
+
+        def exchanges_for_process(process):
+            return [waste_exchange] if process is proc else []
+
+        with patch("dpp.lca.ProductExchange") as MockPE, \
+             patch("dpp.lca.EnvExchange") as MockEE, \
+             patch("dpp.lca._find_waste_treatment_market", return_value=market):
+            MockPE.objects.filter.side_effect = lambda **kwargs: exchanges_for_process(
+                kwargs["process"]
+            )
+            MockEE.objects.filter.return_value = []
+            result = convert_dpp_to_brightway([proc, market], "foreground")
+
+        waste_tech_exchanges = [
+            exchange
+            for exchange in result[("foreground", 1)]["exchanges"]
+            if exchange["type"] == "technosphere"
+        ]
+        self.assertEqual(len(waste_tech_exchanges), 1)
+        self.assertEqual(waste_tech_exchanges[0]["input"], (BAFU_DB, "matched-treatment"))
+        self.assertEqual(waste_tech_exchanges[0]["amount"], 2.5)
+
+
+class TestWasteTreatmentLookup(TestCase):
+    def setUp(self):
+        self.waste = SecondaryProduct.objects.create(
+            name="waste solvent", unit="kg", is_waste=True
+        )
+        service = ProductModel.objects.create(
+            name="waste treatment service for waste solvent", unit="kg"
+        )
+        self.market = BackgroundProcess.objects.create(
+            name="market for waste treatment: waste solvent",
+            functional_flow=service,
+        )
+        ProductExchange.objects.create(
+            process=self.market,
+            product=self.waste,
+            amount=1,
+            direction="in",
+            type="waste",
+        )
+
+    def test_specific_lookup_falls_back_to_municipal_solid_waste_incineration(self):
+        fallback = MagicMock()
+        database = MagicMock()
+        with patch(
+            "dpp.lca.find_bg_activity", side_effect=[None, fallback]
+        ) as find_activity:
+            result = find_waste_treatment(database, self.waste)
+
+        self.assertIs(result, fallback)
+        self.assertEqual(
+            find_activity.call_args_list[1].args[2],
+            ("disposal", "municipal solid waste", "incineration"),
+        )
+
+    def test_market_is_assigned_the_matched_brightway_activity(self):
+        activity = MagicMock()
+        activity.key = (BAFU_DB, "waste-treatment-42")
+        with patch("dpp.lca.bwd.databases", {BAFU_DB: True}), \
+             patch(
+                "dpp.lca.find_waste_treatment", return_value=activity
+             ) as find_treatment:
+            _assign_waste_treatment_markets([self.market])
+
+        self.market.refresh_from_db()
+        self.assertEqual(self.market.database, BAFU_DB)
+        self.assertEqual(self.market.db_code, "waste-treatment-42")
+        find_treatment.assert_called_once()
+        self.assertEqual(find_treatment.call_args.args[0], BAFU_DB)
+        self.assertEqual(find_treatment.call_args.args[1].pk, self.waste.pk)
+
+    def test_finds_market_through_its_waste_input(self):
+        self.assertEqual(_find_waste_treatment_market(self.waste), self.market)
 
 class TestConvertBrightwayToBackground(TestCase):
     def make_activity(self, code, exchanges, name="activity", comment=""):

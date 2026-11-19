@@ -481,6 +481,78 @@ class ExchangeTests(TestCase):
         self.process = Activity.objects.create(name="act")
         self.substance = Emission.objects.create(name="CO2")
 
+    def test_consumable_input_creates_waste_and_treatment_market(self):
+        consumable = make_product("Solvent", unit="kg")
+        exchange = ProductExchange.objects.create(
+            process=self.process,
+            product=consumable,
+            amount=2,
+            direction="in",
+            type="cons",
+        )
+
+        waste = SecondaryProduct.objects.get(name="waste Solvent", unit="kg")
+        self.assertTrue(waste.is_waste)
+        waste_output = ProductExchange.objects.get(
+            process=self.process, product=waste, direction="out"
+        )
+        self.assertEqual(waste_output.type, "waste")
+        self.assertEqual(waste_output.amount, 2)
+        self.assertEqual(waste_output.generated_from, exchange)
+
+        service = ProductModel.objects.get(
+            name="waste treatment service for waste Solvent"
+        )
+        market = BackgroundProcess.objects.get(functional_flow=service)
+        waste_input = ProductExchange.objects.get(
+            process=market, product=waste, direction="in"
+        )
+        self.assertEqual(market.name, "market for waste treatment: waste Solvent")
+        self.assertEqual(waste_input.type, "waste")
+        self.assertEqual(waste_input.amount, 1)
+
+        exchange.amount = 3
+        exchange.save()
+        waste_output.refresh_from_db()
+        self.assertEqual(waste_output.amount, 3)
+        self.assertEqual(SecondaryProduct.objects.filter(name="waste Solvent").count(), 1)
+        self.assertEqual(BackgroundProcess.objects.filter(name=market.name).count(), 1)
+
+    def test_updating_consumable_cleans_up_old_generated_waste(self):
+        exchange = ProductExchange.objects.create(
+            process=self.process,
+            product=make_product("Solvent", unit="kg"),
+            amount=1,
+            direction="in",
+            type="cons",
+        )
+        exchange.product = make_product("Cleaner", unit="kg")
+        exchange.save()
+
+        self.assertFalse(SecondaryProduct.objects.filter(name="waste Solvent").exists())
+        cleaner_waste = SecondaryProduct.objects.get(name="waste Cleaner")
+        generated = ProductExchange.objects.get(generated_from=exchange)
+        self.assertEqual(generated.product_id, cleaner_waste.pk)
+        self.assertEqual(BackgroundProcess.objects.count(), 1)
+
+        exchange.type = "prod"
+        exchange.save()
+        self.assertFalse(SecondaryProduct.objects.filter(name="waste Cleaner").exists())
+        self.assertEqual(BackgroundProcess.objects.count(), 0)
+
+    def test_deleting_consumable_cleans_up_generated_waste_market(self):
+        exchange = ProductExchange.objects.create(
+            process=self.process,
+            product=make_product("Solvent", unit="kg"),
+            amount=1,
+            direction="in",
+            type="cons",
+        )
+        exchange.delete()
+
+        self.assertEqual(SecondaryProduct.objects.count(), 0)
+        self.assertEqual(BackgroundProcess.objects.count(), 0)
+
     def test_type_defaults_from_direction(self):
         ex_in = ProductExchange.objects.create(
             process=self.process, product=make_product("a"),

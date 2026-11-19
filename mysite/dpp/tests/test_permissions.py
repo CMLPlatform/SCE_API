@@ -81,7 +81,7 @@ class WebViewTests(OwnershipTestCase):
     def test_other_users_line_is_not_found(self):
         self.client.force_login(self.bob)
         for url in [
-            reverse("dpp:production_line_detail", args=[self.alice_line.pk]),
+            reverse("dpp:productionline_detail", args=[self.alice_line.pk]),
             reverse("dpp:productionline_update", args=[self.alice_line.pk]),
             reverse("dpp:productionline_delete", args=[self.alice_line.pk]),
             reverse("dpp:process_detail", args=[self.alice_process.pk]),

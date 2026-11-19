@@ -17,7 +17,7 @@ from sentier_brightway import import_db
 
 from .models import (
     UNIT_CHOICES, CONVERSIONS,
-    BackgroundProcess, ProductModel, ProductExchange, EnvExchange, Emission,
+    BackgroundProcess, ProductModel, SecondaryProduct, ProductExchange, EnvExchange, Emission,
     SustainabilityEvaluation, SustainabilityScore,
     IndicatorSet, ImpactIndicator, ImpactCategory,
 )
@@ -458,6 +458,7 @@ def find_bg_activity(db, label, search_terms, exclusion_terms=None, locations=No
         return matches
     return None
 
+
 #TODO: store result in cached (@lru) or use precalculated impacts table
 def init_background_data(db_name: str):
     """Find useful background activities in database db_name."""
@@ -517,6 +518,25 @@ def init_background_data(db_name: str):
     }
     return input_flows
 
+def find_waste_treatment(db_name, waste_product):
+    """Find a specific waste treatment activity, or use the MSW fallback."""
+    db = bwd.Database(db_name)
+    waste_name = waste_product.model.name.lower()
+    treatment = find_bg_activity(
+        db, f"treatment of {waste_name}", ("treatment", waste_name)
+    )
+    if treatment is None or isinstance(treatment, list):
+        treatment = find_bg_activity(
+            db,
+            "Disposal, municipal solid waste, 22.9% water, to municipal incineration",
+            ("disposal", "municipal solid waste", "incineration"),
+        )
+    if isinstance(treatment, list):
+        treatment = treatment[0]
+    elif treatment is None:
+        raise LookupError("No matching waste treatment or MSW fallback activity was found.")
+    return treatment
+
 def convert_brightway_to_background(database):
     """Create/update one DPP background process for each Brightway activity."""
     if isinstance(database, str):
@@ -540,7 +560,11 @@ def convert_brightway_to_background(database):
                 )
 
             production = products[0]
-            product_name = activity_name + " service"
+            product_name = (
+                production.get("name")
+                or production.get("product")
+                or activity_name + " service"
+            )
             unit = production.get("unit")
             amount = production.get("amount")
             if not product_name or not unit or amount is None or not activity_name:
@@ -599,6 +623,39 @@ def create_background_processes(act_data: dict):
         convert_brightway_to_background(db_name)
 
 
+def _assign_waste_treatment_markets(processes):
+    waste_markets = []
+    for process in processes:
+        if not isinstance(process, BackgroundProcess):
+            continue
+        waste_input = process.prod_exchanges.filter(
+            direction="in", type="waste"
+        ).select_related("product").first()
+        if waste_input and SecondaryProduct.objects.filter(
+            pk=waste_input.product_id, is_waste=True
+        ).exists():
+            waste_markets.append((process, waste_input.product))
+
+    if not waste_markets:
+        return
+    if BAFU_DB not in bwd.databases:
+        raise LookupError(f"Brightway database {BAFU_DB!r} is not available.")
+
+    for market, waste_product in waste_markets:
+        treatment = find_waste_treatment(BAFU_DB, waste_product)
+        market.database = BAFU_DB
+        market.db_code = treatment.key[1]
+        market.save(update_fields=["database", "db_code"])
+
+
+def _find_waste_treatment_market(waste_product):
+    return BackgroundProcess.objects.filter(
+        prod_exchanges__product=waste_product,
+        prod_exchanges__direction="in",
+        prod_exchanges__type="waste",
+    ).first()
+
+
 # -----------------------------------------------------------------------
 # Create DPP LCA and do LCA calculations
 # -----------------------------------------------------------------------
@@ -613,6 +670,8 @@ def convert_dpp_to_brightway(processes: list, db_name: str):
 
     biosphere = get_biosphere_db()
     bw_activities = {}
+    _assign_waste_treatment_markets(processes)
+
     for dpp_process in processes:
         # Skip already known background processes
         try:
@@ -624,7 +683,8 @@ def convert_dpp_to_brightway(processes: list, db_name: str):
             continue  #NOTE: assuming it exists in the bwd database, e.g. ecoinvent
 
         location = str(dpp_process.facility.country) if dpp_process.facility else 'GLO'
-        transports = dpp_process.functional_flow.productionline.transport
+        production_line = getattr(dpp_process.functional_flow, "productionline", None)
+        transports = production_line.transport if production_line else None
         exchanges = [{
             "input": (db_name, dpp_process.pk),
             "amount": dpp_process.amount,
@@ -636,15 +696,28 @@ def convert_dpp_to_brightway(processes: list, db_name: str):
         else:
             stage = 'Manufacturing'
         for exc in ProductExchange.objects.filter(process=dpp_process):
-            if exc.product.manufacturing_info not in processes:
+            if exc.type == "waste":
+                source_process = _find_waste_treatment_market(exc.product)
+                if source_process is None:
+                    raise LookupError(
+                        f"Waste flow {exc.product} has no treatment market."
+                    )
+            else:
+                try:
+                    source_process = exc.product.manufacturing_info
+                except AttributeError:
+                    source_process = None
+            if source_process not in processes:
                 continue  # Cutoff in case max_depth was used.
             sign = 1 if exc.direction == 'in' else -1
+            if exc.type == "waste":
+                sign *= -1
             try:  # Find the source DB of background processes
-                source_db = exc.product.manufacturing_info.database
-                db_code = exc.product.manufacturing_info.db_code
+                source_db = source_process.database
+                db_code = source_process.db_code
             except AttributeError:
                 source_db = db_name
-                db_code = exc.product.manufacturing_info.pk
+                db_code = source_process.pk
             exchanges.append({
                 "input": (source_db, db_code),
                 "amount": sign * exc.amount,
@@ -652,7 +725,7 @@ def convert_dpp_to_brightway(processes: list, db_name: str):
                 "unit": exc.product.model.unit,
             })
             # Add transport exchange for this input product
-            if sign == 1:
+            if exc.direction == "in" and exc.type != "waste" and transports:
                 exchanges.append(
                     make_transport_exchange(transports, exc.product, exc.amount)
                 )
@@ -689,12 +762,13 @@ def select_supply_chain(root_product, max_depth=None):
         if (max_depth and depth > max_depth) or flow.id in visited:
             return
         visited.add(flow.id)
-        
-        # Get the ManufacturingProcess for this flow
-        assert hasattr(flow, 'manufacturing_info'), (
-            f"Product {flow} has no manufacturing process!"
-        )
-        process = flow.manufacturing_info
+
+        # Get the ManufacturingProcess for this flow, or treatment market for waste flows
+        if hasattr(flow, 'manufacturing_info'):
+            process = flow.manufacturing_info
+        else:
+            process = _find_waste_treatment_market(flow)
+            assert process, f"Product {flow} has no manufacturing process!"
         processes_to_include.append(process)
         
         # Traverse upstream through exchanges
