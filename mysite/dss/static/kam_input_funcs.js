@@ -233,6 +233,7 @@ function buildExperiment(panel) {
       { name: 'Argon',                   flowRate: gf('argon'),     unit: 'm3/h'},
       { name: 'Aluminium (filler wire)', flowRate: gf('aluminium'), unit: 'kg/h'},
     ],
+    materials: [{ name: 'Stainless steel', weight: gf('materialWeight') }],
     qualityParameters: [
       { name: 'Porosity',         value: gf('porosity'),  target: 'min'},
       { name: 'Tensile strength', value: gf('tensile'),   target: 'max'},
@@ -248,10 +249,7 @@ function buildStation(panel) {
     maxPowerkW:            gf('maxPower'),
     weldingStationPowerkW: gf('stationPower'),
     maintenanceCosts:      gf('maintenanceCosts'),
-    cycleTime:             gf('cycleTime'),
-    scrapRate:             gf('scrapRate'),
     recyclability:         gl('recyclability'),
-    materials: [{ name: 'Stainless steel', weight: gf('materialWeight') }],
     productivity: [
       { name: 'Process automation level', value: gl('automation'), target: 'max' },
       { name: 'Operator specialisation level', value: gl('specialisation'), target: 'min' },
@@ -259,6 +257,17 @@ function buildStation(panel) {
       { name: 'Production lead time', value: gi('leadTime'), target: 'min' },
       { name: 'Machine saturation', value: gf('saturation'), target: 'min' },
     ],
+  };
+}
+
+// Operation data of the experiment + station combination
+function buildSetup(panel, experimentId, stationId) {
+  const { gf } = panelReaders(panel);
+  return {
+    experiment: experimentId,
+    station:    stationId,
+    cycleTime:  gf('cycleTime'),
+    scrapRate:  gf('scrapRate'),
   };
 }
 
@@ -281,7 +290,7 @@ async function submitSetups(csrf) {
     if (!exp.resp.ok) return exp;
     const station = await postJson('/dss/welding-station/create/', buildStation(panel), csrf);
     if (!station.resp.ok) return station;
-    setups.push({ experiment: exp.data.experimentId, station: station.data.id });
+    setups.push(buildSetup(panel, exp.data.experimentId, station.data.id));
   }
   return postJson('/dss/welding-stations/', setups, csrf);
 }

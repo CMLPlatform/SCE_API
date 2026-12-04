@@ -142,6 +142,9 @@ TEST_EXPERIMENT = {
     "consumables": [
         {"name": "Argon", "flowRate": 10, "unit": "L/min", "transport_km": 100},
     ],
+    "materials": [
+        {"name": "Steel sheets", "weight": 4, "transport_km": 200},
+    ],
     "qualityParameters": [
         {"name": "strength", "value": 10, "target": "max"},
     ],
@@ -151,12 +154,7 @@ TEST_STATION = {
     "maxPowerkW": 8,
     "weldingStationPowerkW": 1,
     "maintenanceCosts": 100,
-    "cycleTime": 250,
-    "scrapRate": 0.1,
     "recyclability": "high",
-    "materials": [
-        {"name": "Steel sheets", "weight": 4, "transport_km": 200},
-    ],
     "productivity": [
         {"name": "efficiency", "value": "high", "target": "max"},
     ],
@@ -179,6 +177,18 @@ def create_station(**overrides) -> WeldStation:
     serializer = WeldStationSerializer(data={**TEST_STATION, **overrides})
     serializer.is_valid(raise_exception=True)
     return serializer.save()
+
+# Operation data of a welding setup (API payload)
+TEST_SETUP = {"cycleTime": 250, "scrapRate": 0.1}
+
+def setup_payload(experiment, station, **overrides) -> dict:
+    return {"experiment": experiment.pk, "station": station.pk,
+            **TEST_SETUP, **overrides}
+
+def make_setup(experiment, station, **overrides) -> WeldingSetup:
+    """Unsaved WeldingSetup with the TEST_SETUP data (snake_case fields)."""
+    fields = {"cycle_time": 250, "scrap_rate": 0.1, **overrides}
+    return WeldingSetup(experiment=experiment, station=station, **fields)
 
 
 class TestLookup:
@@ -302,6 +312,7 @@ class TestSerializers(TestCase):
         self.assertEqual(data["laser_power_kw"], 5)
         self.assertEqual(data["consumables"][0]["flow_rate"], 10)
         self.assertEqual(data["consumables"][0]["transport_mode"], "NA")
+        self.assertEqual(data["materials"][0]["transport_mode"], "NA")
         self.assertEqual(data["quality_parameters"][0]["value"], 10.0)
 
         experiment = serializer.save()
@@ -310,10 +321,7 @@ class TestSerializers(TestCase):
         self.assertEqual(serializer.data["weldLength"], 600)
 
     def test_weld_station_serializer_uses_snake_case(self):
-        station = create_station(
-            recyclability=0.8,
-            preprocesses=[{"name": "pickling", "time": [10, 30]}],
-        )
+        station = create_station(recyclability=0.8)
         station.refresh_from_db()
 
         self.assertEqual(station.max_power_kw, 8)
@@ -321,10 +329,22 @@ class TestSerializers(TestCase):
         self.assertEqual(station.n_operators, 3)  # default
         self.assertEqual(station.recyclability, "0.8")
         self.assertEqual(station.manufacturer.name, "Example Manufacturer GmbH")
-        self.assertEqual(station.materials[0]["transport_mode"], "NA")
-        self.assertEqual(station.preprocesses, [{"name": "pickling", "time": [10, 30]}])
+
+    def test_setup_serializer_stores_operation_data(self):
+        serializer = WeldingSetupSerializer(data=setup_payload(
+            create_experiment(), create_station(),
+            preprocesses=[{"name": "pickling", "time": [10, 30]}],
+        ))
+        serializer.is_valid(raise_exception=True)
+        setup = serializer.save()
+        setup.refresh_from_db()
+
+        self.assertEqual(setup.cycle_time, 250)
+        self.assertEqual(setup.scrap_rate, 0.1)
+        self.assertEqual(setup.productivity, [])  # default
+        self.assertEqual(setup.preprocesses, [{"name": "pickling", "time": [10, 30]}])
         self.assertEqual(
-            station.as_kpi_input()["preprocesses"][0]["time"], UncertainValue(10, 30)
+            setup.as_kpi_input()["preprocesses"][0]["time"], UncertainValue(10, 30)
         )
 
     def test_weld_station_without_manufacturer(self):
@@ -337,27 +357,50 @@ class TestSerializers(TestCase):
         strong_station = create_station(maxPowerkW=5.1)
 
         serializer = WeldingSetupSerializer(
-            data={"experiment": experiment.pk, "station": weak_station.pk}
+            data=setup_payload(experiment, weak_station)
         )
         self.assertFalse(serializer.is_valid())
         with self.assertRaises(ValidationError):
-            WeldingSetup(experiment=experiment, station=weak_station).clean()
+            make_setup(experiment, weak_station).clean()
 
         serializer = WeldingSetupSerializer(
-            data={"experiment": experiment.pk, "station": strong_station.pk}
+            data=setup_payload(experiment, strong_station)
         )
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
-    def test_setup_kpi_input_combines_experiment_and_station(self):
-        setup = WeldingSetup(experiment=create_experiment(), station=create_station())
+    def test_setup_kpi_input_combines_experiment_station_and_setup(self):
+        setup = make_setup(create_experiment(), create_station(), scrap_rate=0.2)
         data = setup.as_kpi_input()
 
         self.assertEqual(data["experiment_id"], 402)
         self.assertEqual(data["laser_power_kw"], 5)
+        self.assertEqual(data["materials"][0]["name"], "Steel sheets")
         self.assertEqual(data["welding_station_power_kw"], 1)
         self.assertEqual(data["cycle_time"], 250)
+        self.assertEqual(data["scrap_rate"], 0.2)
         self.assertEqual(data["manufacturer"].name, "Example Manufacturer GmbH")
         self.assertEqual(data["preprocesses"], [])
+
+    def test_setup_productivity_merges_with_station_productivity(self):
+        station = create_station(productivity=[
+            {"name": "efficiency", "value": "high", "target": "max"},
+            {"name": "Machine saturation", "value": 0.7, "target": "max"},
+        ])
+        setup = make_setup(create_experiment(), station, productivity=[
+            {"name": "Machine saturation", "value": 0.5, "target": "max"},
+            {"name": "Production lead time", "value": 2, "target": "min"},
+        ])
+
+        productivity = {
+            kpi["name"]: kpi["value"]
+            for kpi in setup.as_kpi_input()["productivity"]
+        }
+        # The setup adds KPIs and overrules station KPIs with the same name
+        self.assertEqual(productivity, {
+            "efficiency": "high",
+            "Machine saturation": 0.5,
+            "Production lead time": 2,
+        })
 
 
 class TestMcdaUncertainValues(TestCase):
@@ -449,12 +492,9 @@ class TestBuildSupplyChain(TestCase):
         self.user = User.objects.create_user(username="supply-chain-test")
         self.experiment = create_experiment()
 
-    def validated_data(self, **station_overrides):
-        setup = WeldingSetup(
-            experiment=self.experiment,
-            station=create_station(**station_overrides),
-        )
-        return setup.as_kpi_input()
+    def validated_data(self, station_overrides: dict | None = None, **setup_overrides):
+        station = create_station(**(station_overrides or {}))
+        return make_setup(self.experiment, station, **setup_overrides).as_kpi_input()
 
     def test_builds_weld_station_line_and_input_exchanges(self):
         chain_id = build_supply_chain(self.validated_data(), self.user)
@@ -536,7 +576,7 @@ class TestBuildSupplyChain(TestCase):
             build_supply_chain(self.validated_data())
 
     def test_unknown_manufacturer_is_used_when_missing(self):
-        chain_id = build_supply_chain(self.validated_data(manufacturer=None), self.user)
+        chain_id = build_supply_chain(self.validated_data({"manufacturer": None}), self.user)
         line = ProductionLine.objects.get(pk=chain_id)
         self.assertEqual(line.facility.operator.name, "Unknown company")
 
@@ -556,13 +596,13 @@ class TestWeldingSetupEndpoints(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertTrue(Experiment.objects.filter(pk=response.data["experimentId"]).exists())
 
+        self.assertEqual(response.data["materials"][0]["name"], "Steel sheets")
+
         response = self.client.post(
-            reverse("weld-station-create"),
-            {**TEST_STATION, "preprocesses": [{"name": "pickling", "time": [10, 30]}]},
-            format="json",
+            reverse("weld-station-create"), TEST_STATION, format="json"
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        self.assertEqual(response.data["preprocesses"][0]["time"], [10, 30])
+        self.assertTrue(WeldStation.objects.filter(pk=response.data["id"]).exists())
 
     def test_setup_kpi_view(self):
         user = User.objects.create_user(username="kam")
@@ -571,13 +611,15 @@ class TestWeldingSetupEndpoints(APITestCase):
 
         response = self.client.post(
             reverse("welding-setup"),
-            {"experiment": experiment.pk, "station": station.pk},
+            setup_payload(experiment, station,
+                          preprocesses=[{"name": "pickling", "time": [10, 30]}]),
             format="json",
         )
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         setup = WeldingSetup.objects.get(pk=response.data["setup_id"])
         self.assertEqual(setup.station, station)
+        self.assertEqual(setup.preprocesses, [{"name": "pickling", "time": [10, 30]}])
         self.assertEqual(response.data["kpis"]["Scrap rate"], 0.1)
         self.assertEqual(response.data["kpis"]["strength"], 10.0)
         self.assertTrue(
@@ -588,8 +630,7 @@ class TestWeldingSetupEndpoints(APITestCase):
         self.client.force_authenticate(User.objects.create_user(username="kam"))
         response = self.client.post(
             reverse("welding-setup"),
-            {"experiment": create_experiment().pk,
-             "station": create_station(maxPowerkW=4).pk},
+            setup_payload(create_experiment(), create_station(maxPowerkW=4)),
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
@@ -598,9 +639,9 @@ class TestWeldingSetupEndpoints(APITestCase):
     def test_kam_comparison_accepts_setup_pairs(self):
         experiment = create_experiment()
         pairs = [
-            {"experiment": experiment.pk, "station": create_station().pk},
-            {"experiment": create_experiment(experimentId=403).pk,
-             "station": create_station(scrapRate=0.2).pk},
+            setup_payload(experiment, create_station()),
+            setup_payload(create_experiment(experimentId=403), create_station(),
+                          scrapRate=0.2),
         ]
 
         response = self.client.post(reverse("kam-init"), pairs, format="json")
@@ -612,8 +653,7 @@ class TestWeldingSetupEndpoints(APITestCase):
         self.assertEqual(WeldingSetup.objects.count(), 0)  # not stored
 
     def test_kam_comparison_rejects_underpowered_station(self):
-        pairs = [{"experiment": create_experiment().pk,
-                  "station": create_station(maxPowerkW=1).pk}]
+        pairs = [setup_payload(create_experiment(), create_station(maxPowerkW=1))]
         response = self.client.post(reverse("kam-init"), pairs, format="json")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 

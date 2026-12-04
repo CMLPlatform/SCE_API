@@ -32,6 +32,7 @@ class Experiment(models.Model):
     country        = CountryField()
     laser_power_kw = models.FloatField(validators=POSITIVE)
     consumables    = models.JSONField(default=list, blank=True)  # [{name, flow_rate, unit, transport_mode, transport_km}]
+    materials      = models.JSONField(default=list, blank=True)  # [{name, weight, transport_mode, transport_km}]
     quality_parameters = models.JSONField(default=list, blank=True)  # [{name, value, target}]
 
     @property
@@ -55,35 +56,24 @@ class WeldStation(models.Model):
     welding_station_power_kw = models.FloatField(validators=POSITIVE)
     n_operators = models.IntegerField(default=3, validators=POSITIVE)
     maintenance_costs = models.FloatField(validators=POSITIVE)
-    cycle_time = models.FloatField(validators=[MinValueValidator(0.1)])
-    scrap_rate = models.FloatField(validators=[MinValueValidator(0), MaxValueValidator(0.99)])
     recyclability = models.CharField(max_length=10)  # "low"/"medium"/"high" or a fraction
     capex = models.IntegerField(null=True, blank=True, validators=[MinValueValidator(1)])
     manufacturer = models.ForeignKey(
         "dpp.Company", null=True, blank=True, on_delete=models.PROTECT, related_name="weld_stations"
     )
-    materials = models.JSONField(default=list, blank=True)  # [{name, weight, transport_mode, transport_km}]
     productivity = models.JSONField(default=list, blank=True)  # [{name, value, target}]
-    preprocesses = models.JSONField(default=list, blank=True, encoder=UncertainValueEncoder)   # [{name, time}]
-    postprocesses = models.JSONField(default=list, blank=True, encoder=UncertainValueEncoder)  # [{name, time}]
 
     KPI_FIELDS = (
         "max_power_kw", "laser_efficiency", "welding_station_power_kw",
-        "n_operators", "maintenance_costs", "cycle_time", "scrap_rate",
-        "recyclability", "capex", "manufacturer", "materials", "productivity",
+        "n_operators", "maintenance_costs", "recyclability", "capex",
+        "manufacturer", "productivity",
     )
 
     def __str__(self):
         return f"Weld station #{self.pk}"
 
     def as_kpi_input(self) -> dict:
-        data = {field: getattr(self, field) for field in self.KPI_FIELDS}
-        for field in ("preprocesses", "postprocesses"):
-            data[field] = [
-                {**step, "time": _as_uncertain(step["time"])}
-                for step in getattr(self, field)
-            ]
-        return data
+        return {field: getattr(self, field) for field in self.KPI_FIELDS}
 
 
 # Used below and in the WeldingSetupSerializer
@@ -100,6 +90,11 @@ class WeldingSetup(models.Model):
     experiment = models.ForeignKey(Experiment, on_delete=models.CASCADE, related_name="setups")
     station    = models.ForeignKey(WeldStation, on_delete=models.CASCADE, related_name="setups")
     created_at = models.DateTimeField(auto_now_add=True)
+    cycle_time = models.FloatField(validators=[MinValueValidator(0.1)])
+    scrap_rate = models.FloatField(validators=[MinValueValidator(0), MaxValueValidator(0.99)])
+    productivity  = models.JSONField(default=list, blank=True)  # [{name, value, target}]
+    preprocesses  = models.JSONField(default=list, blank=True, encoder=UncertainValueEncoder)  # [{name, time}]
+    postprocesses = models.JSONField(default=list, blank=True, encoder=UncertainValueEncoder)  # [{name, time}]
 
     def __str__(self):
         return f"{self.experiment} on {self.station}"
@@ -107,10 +102,28 @@ class WeldingSetup(models.Model):
     def clean(self):
         validate_setup_power(self.experiment, self.station)
 
+    def merged_productivity(self) -> list[dict]:
+        """Productivity KPIs of the station, completed or overruled
+        (by name) with those of this setup."""
+        merged = {kpi["name"]: kpi for kpi in self.station.productivity}
+        merged.update({kpi["name"]: kpi for kpi in self.productivity})
+        return list(merged.values())
+
     def as_kpi_input(self) -> dict:
-        """Flat dict of experiment and weld station data,
+        """Flat dict of experiment, weld station and setup data,
         as input to calculate_experiment_kpis and build_supply_chain."""
-        return {**self.experiment.as_kpi_input(), **self.station.as_kpi_input()}
+        data = {**self.experiment.as_kpi_input(), **self.station.as_kpi_input()}
+        data.update({
+            "cycle_time": self.cycle_time,
+            "scrap_rate": self.scrap_rate,
+            "productivity": self.merged_productivity(),
+        })
+        for field in ("preprocesses", "postprocesses"):
+            data[field] = [
+                {**step, "time": _as_uncertain(step["time"])}
+                for step in getattr(self, field)
+            ]
+        return data
 
 
 # -----------------------------------

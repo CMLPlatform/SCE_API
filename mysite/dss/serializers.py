@@ -144,6 +144,7 @@ class ExperimentSerializer(serializers.ModelSerializer):
     country = serializers.CharField(max_length=50)
     laserPowerkW = serializers.FloatField(min_value=0, source="laser_power_kw")
     consumables = serializers.ListField(child=ConsumableSerializer())
+    materials = serializers.ListField(child=WeldMaterialSerializer(), required=False, default=list)
     qualityParameters = serializers.ListField(
         child=KpiSerializer(), source="quality_parameters"
     )
@@ -152,7 +153,7 @@ class ExperimentSerializer(serializers.ModelSerializer):
         model = Experiment
         fields = [
             "experimentId", "weldLength", "weldSpeed", "country",
-            "laserPowerkW", "consumables", "qualityParameters",
+            "laserPowerkW", "consumables", "materials", "qualityParameters",
         ]
 
 class ExperimentComparisonSerializer(serializers.ListSerializer):
@@ -201,23 +202,17 @@ class WeldStationSerializer(serializers.ModelSerializer):
     )
     nOperators = serializers.IntegerField(min_value=0, default=3, source="n_operators")
     maintenanceCosts = serializers.FloatField(min_value=0, source="maintenance_costs")
-    cycleTime = serializers.FloatField(min_value=0.1, source="cycle_time")
-    scrapRate = serializers.FloatField(min_value=0, max_value=0.99, source="scrap_rate")
     recyclability = serializers.CharField(max_length=10)
     capex = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     manufacturer = CompanySerializer(required=False, allow_null=True)
-    materials = serializers.ListField(child=WeldMaterialSerializer())
-    productivity = serializers.ListField(child=KpiSerializer())
-    preprocesses = serializers.ListField(child=ProcessSerializer(), required=False, default=list)
-    postprocesses = serializers.ListField(child=ProcessSerializer(), required=False, default=list)
+    productivity = serializers.ListField(child=KpiSerializer(), required=False, default=list)
 
     class Meta:
         model = WeldStation
         fields = [
             "id", "maxPowerkW", "laserEfficiency", "weldingStationPowerkW",
-            "nOperators", "maintenanceCosts", "cycleTime", "scrapRate",
-            "recyclability", "capex", "manufacturer", "materials",
-            "productivity", "preprocesses", "postprocesses",
+            "nOperators", "maintenanceCosts", "recyclability", "capex",
+            "manufacturer", "productivity",
         ]
 
     def validate_recyclability(self, value):
@@ -252,10 +247,21 @@ class WeldStationSerializer(serializers.ModelSerializer):
         return super().create(validated_data)
 
 class WeldingSetupSerializer(serializers.ModelSerializer):
-    """Combines a saved experiment and a saved weld station by ID."""
+    """Combines a saved experiment and a saved weld station by ID,
+    with the operation data of this combination.
+    productivity completes or overrules (by name) the station's productivity."""
+    cycleTime = serializers.FloatField(min_value=0.1, source="cycle_time")
+    scrapRate = serializers.FloatField(min_value=0, max_value=0.99, source="scrap_rate")
+    productivity = serializers.ListField(child=KpiSerializer(), required=False, default=list)
+    preprocesses = serializers.ListField(child=ProcessSerializer(), required=False, default=list)
+    postprocesses = serializers.ListField(child=ProcessSerializer(), required=False, default=list)
+
     class Meta:
         model = WeldingSetup
-        fields = ["id", "experiment", "station"]
+        fields = [
+            "id", "experiment", "station", "cycleTime", "scrapRate",
+            "productivity", "preprocesses", "postprocesses",
+        ]
 
     def validate(self, data):
         try:
