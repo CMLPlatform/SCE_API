@@ -195,7 +195,7 @@ def calculate_experiment_kpis(exp: dict, user_type: str) -> dict:
         cycle_time/3600 * lookup("wages", exp["country"]) * exp["nOperators"]
     )
     process_energy_use = (
-        processing_time * exp["laserPowerkW"]
+        processing_time * exp["laserPowerkW"] / (exp["laserEfficiency"] / 100)
         + cycle_time * exp["weldingStationPowerkW"]
     ) / 3600
     operating_costs = consumables_costs + labour_costs + (

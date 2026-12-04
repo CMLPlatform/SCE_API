@@ -372,6 +372,7 @@ To receive decision support for comparing different laser welding parameters, se
     "weldSpeed": 100,
     "country": "DE",
     "laserPowerkW": 4,
+    "laserEfficiency": 30,
     "weldingStationPowerkW": 12,
     "consumables": [
       {

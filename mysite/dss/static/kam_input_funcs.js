@@ -223,6 +223,7 @@ function buildPayload() {
       weldSpeed:             gf('weldSpeed'),
       country:               g('country'),
       laserPowerkW:          gf('laserPower'),
+      laserEfficiency:       gf('laserEfficiency'),
       weldingStationPowerkW: gf('stationPower'),
       materials: [{ name: 'Stainless steel', weight: gf('materialWeight') }],
       maintenanceCosts:      gf('maintenanceCosts'),

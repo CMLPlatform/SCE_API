@@ -136,7 +136,7 @@ def build_supply_chain(exp: dict, created_by: User | None = None) -> int:
     # Create the electricity input
     cycle_time = exp.get("cycleTime", processing_time)
     electricity = (
-        processing_time * exp["laserPowerkW"]
+        processing_time * exp["laserPowerkW"] / (exp["laserEfficiency"] / 100)
         + cycle_time * exp["weldingStationPowerkW"]
     ) / 3600
     add_input(

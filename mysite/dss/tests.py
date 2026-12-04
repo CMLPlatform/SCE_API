@@ -96,6 +96,7 @@ def pd_experiment():
         "weldLength": 600,
         "weldSpeed": 3.0,
         "laserPowerkW": 5.0,
+        "laserEfficiency": 100,
         "weldingStationPowerkW": 1.0,
         "nOperators": 3,
         "consumables": [
@@ -244,6 +245,7 @@ class TestSerializers(TestCase):
             "weldSpeed": 100,
             "country": "NL",
             "laserPowerkW": 50,
+            "laserEfficiency": 100,
             "weldingStationPowerkW": 8.5,
             "maintenanceCosts": 26.40,
             "cycleTime": 21,
@@ -437,7 +439,7 @@ class TestBuildSupplyChain(TestCase):
         self.assertAlmostEqual(exchanges[("Argon", "cons")].amount, 1 / 30)
         self.assertAlmostEqual(
             exchanges[("Electricity, low voltage, grid mix NL", "ener")].amount,
-            (200 * 5 + 250) / 3600,
+            (200 * 5 * 0.34 + 250) / 3600,
         )
 
         transports = {
