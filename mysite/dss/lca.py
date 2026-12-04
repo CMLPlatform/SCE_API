@@ -3,13 +3,13 @@ from django.core.exceptions import PermissionDenied
 from django.db import transaction
 
 from dpp.models import (
-    Company,
     Facility,
     Process,
     ProductExchange,
     ProductModel,
     ProductionLine,
     Transport,
+    get_unknown_company,
 )
 from mysite.utils import UncertainValue
 
@@ -45,23 +45,17 @@ def add_input(
 
 @transaction.atomic
 def build_supply_chain(exp: dict, created_by: User | None = None) -> int:
-    """Convert validated weld-station data as a production line."""
+    """Convert welding setup data to a production line.
+    The manufacturer is a Company instance, or None for an unknown company.
+    """
     if created_by is None or not created_by.is_authenticated:
         raise PermissionDenied(
             "An authenticated user is required to create a supply chain."
         )
-    if exp["weldSpeed"] <= 0:
-        raise ValueError("weldSpeed must be greater than zero.")
+    if exp["weld_speed"] <= 0:
+        raise ValueError("weld_speed must be greater than zero.")
 
-    manufacturer_data = exp["manufacturer"]
-    manufacturer = Company.objects.create(
-        name=manufacturer_data["name"],
-        address=manufacturer_data.get("address", ""),
-        country=manufacturer_data["country"],
-        contact_email=manufacturer_data.get("contact_email", ""),
-        website=manufacturer_data.get("website", ""),
-        vat_number=manufacturer_data.get("vat_number", ""),
-    )
+    manufacturer = exp.get("manufacturer") or get_unknown_company()
     facility = Facility.objects.create(
         operator=manufacturer,
         country=exp["country"],
@@ -70,11 +64,11 @@ def build_supply_chain(exp: dict, created_by: User | None = None) -> int:
 
     # Create the output product
     product = ProductModel.objects.create(
-        name=f"Welded product for experiment {exp['experimentId']}",
+        name=f"Welded product for experiment {exp['experiment_id']}",
         unit="pcs",
     )
     line = ProductionLine.objects.create(
-        name=f"Weld station experiment {exp['experimentId']}",
+        name=f"Weld station experiment {exp['experiment_id']}",
         final_product=product,
         facility=facility,
         created_by=created_by,
@@ -84,7 +78,7 @@ def build_supply_chain(exp: dict, created_by: User | None = None) -> int:
         production_line=line,
         functional_flow=product,
         facility=facility,
-        amount=1 - exp["scrapRate"],
+        amount=1 - exp["scrap_rate"],
     )
 
     # Create the material inputs
@@ -100,7 +94,7 @@ def build_supply_chain(exp: dict, created_by: User | None = None) -> int:
         )
 
     # Create the consumables
-    processing_time = exp["weldLength"] / exp["weldSpeed"]
+    processing_time = exp["weld_length"] / exp["weld_speed"]
     unit_conversion = {
         "kg": ("kg", 1.0),
         "g":  ("kg", 1e-3),
@@ -121,7 +115,7 @@ def build_supply_chain(exp: dict, created_by: User | None = None) -> int:
             ) from exc
 
         amount = (
-            consumable["flowRate"] * qnt_factor * processing_time / time_factor
+            consumable["flow_rate"] * qnt_factor * processing_time / time_factor
         )
         add_input(
             process,
@@ -134,10 +128,10 @@ def build_supply_chain(exp: dict, created_by: User | None = None) -> int:
         )
 
     # Create the electricity input
-    cycle_time = exp.get("cycleTime", processing_time)
+    cycle_time = exp.get("cycle_time", processing_time)
     electricity = (
-        processing_time * exp["laserPowerkW"] / (exp["laserEfficiency"] / 100)
-        + cycle_time * exp["weldingStationPowerkW"]
+        processing_time * exp["laser_power_kw"] / (exp["laser_efficiency"] / 100)
+        + cycle_time * exp["welding_station_power_kw"]
     ) / 3600
     add_input(
         process,

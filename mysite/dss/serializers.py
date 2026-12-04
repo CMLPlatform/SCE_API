@@ -3,10 +3,13 @@ import json
 from functools import lru_cache
 
 from django.conf import settings
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 from rest_framework.serializers import ValidationError
-from .models import McdaSession  # for choices lists
-from dpp.models import Transport
+from .models import (  # McdaSession for choices lists
+    McdaSession, Experiment, WeldStation, WeldingSetup, validate_setup_power,
+)
+from dpp.models import Company, Transport
 from api.serializers import CompanySerializer
 
 from mysite.utils import UncertainValue
@@ -60,7 +63,10 @@ class RangeField(serializers.Field):
         except (TypeError, ValueError) as exc:
             raise serializers.ValidationError(str(exc)) from exc
 
-    def to_representation(self, value: UncertainValue):
+    def to_representation(self, value):
+        """Number if certain, else [min, max] (also for stored JSON values)."""
+        if isinstance(value, UncertainValue):
+            return [value.min, value.max] if value.is_uncertain else value.min
         return value
 
 
@@ -71,7 +77,7 @@ class FlowSerializer(serializers.Serializer):
     transport_km = serializers.IntegerField(min_value=1, max_value=40000)
 
 class ConsumableSerializer(FlowSerializer):
-    flowRate = serializers.FloatField(min_value=0)
+    flowRate = serializers.FloatField(min_value=0, source="flow_rate")
     unit = serializers.CharField()
 
 class WeldMaterialSerializer(FlowSerializer):
@@ -85,12 +91,16 @@ class ProcessListSerializer(serializers.ListSerializer):
     child = ProcessSerializer()
 
 class SupplyChainRequestSerializer(serializers.Serializer):
-    weldLength = serializers.FloatField(min_value=0)
-    weldSpeed = serializers.FloatField(min_value=0)
+    weldLength = serializers.FloatField(min_value=0, source="weld_length")
+    weldSpeed = serializers.FloatField(min_value=0, source="weld_speed")
     country = serializers.CharField()
-    laserPowerkW = serializers.FloatField(min_value=0)
-    laserEfficiency = serializers.IntegerField(min_value=0, max_value=100, default=34)
-    weldingStationPowerkW = serializers.FloatField(min_value=0)
+    laserPowerkW = serializers.FloatField(min_value=0, source="laser_power_kw")
+    laserEfficiency = serializers.IntegerField(
+        min_value=0, max_value=100, default=34, source="laser_efficiency"
+    )
+    weldingStationPowerkW = serializers.FloatField(
+        min_value=0, source="welding_station_power_kw"
+    )
     materials = WeldMaterialSerializer(many=True)
     consumables = ConsumableSerializer(many=True)
     preprocesses = ProcessListSerializer(required=False, default=list)
@@ -126,17 +136,24 @@ class KpiSerializer(serializers.Serializer):
                 raise ValidationError(f"Target not recognized: {target}")
         return target
 
-class ExperimentSerializer(serializers.Serializer):
-    experimentId = serializers.IntegerField()
-    weldLength = serializers.FloatField(min_value=0)
-    weldSpeed = serializers.FloatField(min_value=0)
-    country = serializers.CharField()
-    laserPowerkW = serializers.FloatField(min_value=0)
-    laserEfficiency = serializers.IntegerField(min_value=0, max_value=100, default=34)
-    weldingStationPowerkW = serializers.FloatField(min_value=0)
-    nOperators = serializers.IntegerField(default=3)
-    consumables = ConsumableSerializer(many=True)
-    qualityParameters = KpiSerializer(many=True)
+class ExperimentSerializer(serializers.ModelSerializer):
+    """Experiment input with camelCase keys; validated_data is snake_case."""
+    experimentId = serializers.IntegerField(source="experiment_id")
+    weldLength = serializers.FloatField(min_value=0, source="weld_length")
+    weldSpeed = serializers.FloatField(min_value=0, source="weld_speed")
+    country = serializers.CharField(max_length=50)
+    laserPowerkW = serializers.FloatField(min_value=0, source="laser_power_kw")
+    consumables = serializers.ListField(child=ConsumableSerializer())
+    qualityParameters = serializers.ListField(
+        child=KpiSerializer(), source="quality_parameters"
+    )
+
+    class Meta:
+        model = Experiment
+        fields = [
+            "experimentId", "weldLength", "weldSpeed", "country",
+            "laserPowerkW", "consumables", "qualityParameters",
+        ]
 
 class ExperimentComparisonSerializer(serializers.ListSerializer):
     child = ExperimentSerializer()
@@ -151,42 +168,61 @@ class ExperimentComparisonSerializer(serializers.ListSerializer):
         # Collect all quality parameter names from the first experiment
         first_experiment = data[0]
         first_kpis = {
-            qp['name'] for qp in first_experiment['qualityParameters']
+            qp['name'] for qp in first_experiment['quality_parameters']
         }
 
         # Check all other experiments
-        for i, experiment in enumerate(data[1:], start=1):
+        for experiment in data[1:]:
             current_kpis = {
-                qp['name'] for qp in experiment['qualityParameters']
+                qp['name'] for qp in experiment['quality_parameters']
             }
             if current_kpis != first_kpis:
                 raise ValidationError(
-                    f"Experiment {experiment['experimentId']} has different "
+                    f"Experiment {experiment['experiment_id']} has different "
                     "quality parameters than the first experiment. Expected: "
                     f"{first_kpis}, Got: {current_kpis}"
                 )
 
         # Check ID uniqueness
-        ids = set([exp["experimentId"] for exp in data])
+        ids = set([exp["experiment_id"] for exp in data])
         if len(ids) != len(data):
             raise ValidationError("Duplicate experiment IDs found")
 
         return data
 
-class WeldStationSerializer(ExperimentSerializer):
-    maintenanceCosts = serializers.FloatField(min_value=0)
-    cycleTime = serializers.FloatField(min_value=0.1)
-    scrapRate = serializers.FloatField(min_value=0, max_value=0.99)
-    recyclability = serializers.CharField()
-    materials = WeldMaterialSerializer(many=True)
-    productivity = KpiSerializer(many=True)
-    capex = serializers.IntegerField(min_value=1, required=False)
-    manufacturer = CompanySerializer()
-    preprocesses = ProcessListSerializer(required=False, default=list)
-    postprocesses = ProcessListSerializer(required=False, default=list)
+class WeldStationSerializer(serializers.ModelSerializer):
+    """Weld station input with camelCase keys; validated_data is snake_case."""
+    maxPowerkW = serializers.FloatField(min_value=0, source="max_power_kw")
+    laserEfficiency = serializers.IntegerField(
+        min_value=0, max_value=100, default=34, source="laser_efficiency"
+    )
+    weldingStationPowerkW = serializers.FloatField(
+        min_value=0, source="welding_station_power_kw"
+    )
+    nOperators = serializers.IntegerField(min_value=0, default=3, source="n_operators")
+    maintenanceCosts = serializers.FloatField(min_value=0, source="maintenance_costs")
+    cycleTime = serializers.FloatField(min_value=0.1, source="cycle_time")
+    scrapRate = serializers.FloatField(min_value=0, max_value=0.99, source="scrap_rate")
+    recyclability = serializers.CharField(max_length=10)
+    capex = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    manufacturer = CompanySerializer(required=False, allow_null=True)
+    materials = serializers.ListField(child=WeldMaterialSerializer())
+    productivity = serializers.ListField(child=KpiSerializer())
+    preprocesses = serializers.ListField(child=ProcessSerializer(), required=False, default=list)
+    postprocesses = serializers.ListField(child=ProcessSerializer(), required=False, default=list)
+
+    class Meta:
+        model = WeldStation
+        fields = [
+            "id", "maxPowerkW", "laserEfficiency", "weldingStationPowerkW",
+            "nOperators", "maintenanceCosts", "cycleTime", "scrapRate",
+            "recyclability", "capex", "manufacturer", "materials",
+            "productivity", "preprocesses", "postprocesses",
+        ]
 
     def validate_recyclability(self, value):
-        """Recyclability must be 0<=R<=1 or a qualitative indicator."""
+        """Recyclability must be 0<=R<=1 or a qualitative indicator.
+        Stored as text: the indicator, or the fraction as a string."""
         try:  # Try to convert to float first
             r = float(value)
         except (ValueError, TypeError):
@@ -196,14 +232,40 @@ class WeldStationSerializer(ExperimentSerializer):
         else:
             if (r < 0) or (r > 1):
                 raise ValidationError("Recycability must be a fraction (0-1)")
-            return r
+            return str(r)
 
         raise ValidationError(
             "Value must be 'high', 'medium', 'low', or a number."
         )
 
-class WeldStationComparisonSerializer(serializers.ListSerializer):
-    child = WeldStationSerializer()
+    def create(self, validated_data):
+        manufacturer = validated_data.pop("manufacturer", None)
+        if manufacturer:
+            validated_data["manufacturer"] = Company.objects.create(
+                name=manufacturer["name"],
+                address=manufacturer.get("address", ""),
+                country=manufacturer["country"],
+                contact_email=manufacturer.get("contact_email", ""),
+                website=manufacturer.get("website", ""),
+                vat_number=manufacturer.get("vat_number", ""),
+            )
+        return super().create(validated_data)
+
+class WeldingSetupSerializer(serializers.ModelSerializer):
+    """Combines a saved experiment and a saved weld station by ID."""
+    class Meta:
+        model = WeldingSetup
+        fields = ["id", "experiment", "station"]
+
+    def validate(self, data):
+        try:
+            validate_setup_power(data["experiment"], data["station"])
+        except DjangoValidationError as e:
+            raise ValidationError(e.messages)
+        return data
+
+class WeldingSetupComparisonSerializer(serializers.ListSerializer):
+    child = WeldingSetupSerializer()
 
 class McdaRequestSerializer(serializers.Serializer):
     decision_matrix = serializers.DictField()  # {"alternative": {"criterion": value|(min, max)},}

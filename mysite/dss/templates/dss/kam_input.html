@@ -28,7 +28,9 @@
     </div>
     <h1 class="text-3xl font-bold tracking-tight text-white">KAM Comparison</h1>
     <p class="mt-2 text-sm text-slate-400">
-      Enter data for 2 or more weld stations/experiments, then submit to
+      Enter data for 2 or more weld stations/experiments. On submit, each experiment and station is stored via
+      <code class="text-indigo-300 text-xs">POST /dss/experiment/create/</code> and
+      <code class="text-indigo-300 text-xs">POST /dss/welding-station/create/</code>, then the pairs are compared via
       <code class="text-indigo-300 text-xs">POST /dss/welding-stations/</code>.
       This information would otherwise be specified at the L4M platform when defining welding stations and experiments.
     </p>

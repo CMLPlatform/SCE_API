@@ -8,7 +8,7 @@ from django.shortcuts import get_object_or_404, redirect, render, reverse
 from django.views.generic import DetailView
 from rest_framework.views import APIView, View
 from rest_framework.response import Response
-from rest_framework import status
+from rest_framework import generics, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework import serializers
@@ -17,11 +17,14 @@ from drf_spectacular.utils import OpenApiResponse, extend_schema, inline_seriali
 
 from .serializers import (
     ExperimentSerializer, ExperimentComparisonSerializer,
-    WeldStationSerializer, WeldStationComparisonSerializer,
+    WeldStationSerializer, WeldingSetupSerializer,
+    WeldingSetupComparisonSerializer,
     McdaRequestSerializer, SupplyChainRequestSerializer,
 )
 from .mcda import McdaConfig, WeightConstraints, mcda, ranking_to_pairwise
-from .models import McdaSession, DecisionMatrix, Criterion, CritGroup, Results
+from .models import (
+    McdaSession, DecisionMatrix, Criterion, CritGroup, Results, WeldingSetup,
+)
 from .forms import KpiSelectionForm, BaseConfigForm, WeightsThresholdsForm, SamplingConfigForm
 from .plot import fig_to_bytes
 
@@ -106,8 +109,9 @@ material_data = pd.read_csv(settings.DATA_DIR / "material_data.csv", index_col="
 MULTIPLIERS = {"h": 1/3600, "min": 1/60, "s": 1, "kg": 1, "g": 1/1000, "mg": 10**-6, "m3": 1, "L": 1/1000}
 
 def lookup(info: str, country: str):
-    """Find the info for country in country_data
+    """Find the info for country (str or Country object) in country_data
     """
+    country = str(country)  # also accept Country objects
     if country in country_data.index:
         value = country_data.loc[country, info]
         if value:
@@ -121,6 +125,17 @@ def qual_to_val(value: str):
     except (ValueError, TypeError):
         mapping = {'high': 1, 'medium': 0.5, 'low': 0}
         return mapping[value.lower()]
+
+# Welding station assumptions the PD user does not provide
+PD_STATION_DEFAULTS = {
+    "laser_efficiency": 34,
+    "n_operators": 3,
+    "welding_station_power_kw": 21.7,
+}
+
+def pd_kpi_input(experiment: dict) -> dict:
+    """Complete validated experiment data with default station data."""
+    return {**PD_STATION_DEFAULTS, **experiment}
 
 def create_criteria(session: McdaSession, user_type: str="pd"):
     """Create default groups and criteria"""
@@ -153,9 +168,11 @@ def calculate_experiment_kpis(exp: dict, user_type: str) -> dict:
     and material costs, amortized CAPEX, and operational-efficiency KPIs.
 
     Parameters:
-        exp: A single experiment's raw data (one entry of `valid_data`),
-            containing weld parameters, consumables, quality parameters,
-            and for KAM: materials, operational efficiency data.
+        exp: A single experiment's data with snake_case keys (one entry
+            of `valid_data`), containing weld parameters, station hardware,
+            consumables, quality parameters, and for KAM: materials,
+            operational efficiency data. For KAM, use
+            `WeldingSetup.as_kpi_input()`; for PD, `pd_kpi_input()`.
         user_type: Either "pd" or "kam". Determines the KPI set.
 
     Returns:
@@ -165,7 +182,7 @@ def calculate_experiment_kpis(exp: dict, user_type: str) -> dict:
         RuntimeError: If a consumable's quantity/time unit or material
             name is not recognised.
     """
-    processing_time = exp["weldLength"] / exp["weldSpeed"]
+    processing_time = exp["weld_length"] / exp["weld_speed"]
     consumables_use = {}
     for cons in exp["consumables"]:
         qnt_unit, time_unit = cons["unit"].split("/")
@@ -175,13 +192,13 @@ def calculate_experiment_kpis(exp: dict, user_type: str) -> dict:
             raise RuntimeError(f"Cannot process unit '{time_unit}'")
         elif cons["name"] not in material_data.index:
             raise RuntimeError(f"Material '{cons["name"]}' not recognised.")
-        amount = cons["flowRate"] * MULTIPLIERS[qnt_unit] * \
+        amount = cons["flow_rate"] * MULTIPLIERS[qnt_unit] * \
                 processing_time * MULTIPLIERS[time_unit]
         consumables_use[cons["name"]] = amount
 
     if user_type == "kam":
-        cycle_time = exp["cycleTime"]
-        yield_rate = 1 - exp["scrapRate"]
+        cycle_time = exp["cycle_time"]
+        yield_rate = 1 - exp["scrap_rate"]
         if yield_rate == 0:
             raise ZeroDivisionError
     else:  # Simplifications for the PD user
@@ -192,11 +209,11 @@ def calculate_experiment_kpis(exp: dict, user_type: str) -> dict:
         for cons, amount in consumables_use.items()
     ])
     labour_costs = (
-        cycle_time/3600 * lookup("wages", exp["country"]) * exp["nOperators"]
+        cycle_time/3600 * lookup("wages", exp["country"]) * exp["n_operators"]
     )
     process_energy_use = (
-        processing_time * exp["laserPowerkW"] / (exp["laserEfficiency"] / 100)
-        + cycle_time * exp["weldingStationPowerkW"]
+        processing_time * exp["laser_power_kw"] / (exp["laser_efficiency"] / 100)
+        + cycle_time * exp["welding_station_power_kw"]
     ) / 3600
     operating_costs = consumables_costs + labour_costs + (
         process_energy_use * lookup("electricity_price", exp["country"])
@@ -210,7 +227,7 @@ def calculate_experiment_kpis(exp: dict, user_type: str) -> dict:
     )
     if user_type == "kam":
         annual_production = 240 * 16 * 3600 / cycle_time
-        operating_costs += exp["maintenanceCosts"] / annual_production
+        operating_costs += exp["maintenance_costs"] / annual_production
         material_costs = sum([
             mat["weight"] * material_data.loc[mat["name"], "price"]
             for mat in exp["materials"]
@@ -220,7 +237,7 @@ def calculate_experiment_kpis(exp: dict, user_type: str) -> dict:
             for mat in exp["materials"]
         ])
         service_life = 15
-        capex = exp["capex"] or 1036000
+        capex = exp.get("capex") or 1036000
         amortized_capex = capex / (service_life * annual_production)
         total_production_costs = (
             operating_costs + material_costs + amortized_capex
@@ -235,12 +252,12 @@ def calculate_experiment_kpis(exp: dict, user_type: str) -> dict:
         "Operating costs": operating_costs,
         "Process carbon footprint": proc_carbon_footprint,
     }
-    for kpi in exp["qualityParameters"]:
+    for kpi in exp["quality_parameters"]:
         kpi_dict[kpi["name"]] = kpi["value"]
     if user_type == "kam":
         kam_kpis = {
-            "Maintenance costs": exp["maintenanceCosts"],
-            "Scrap rate": exp["scrapRate"],
+            "Maintenance costs": exp["maintenance_costs"],
+            "Scrap rate": exp["scrap_rate"],
             "Recyclability": qual_to_val(exp["recyclability"]),
             "Production cycle time": cycle_time,
             "Total production costs": total_production_costs,
@@ -277,7 +294,7 @@ def calculate_kpis(valid_data: list, user: str="pd") -> McdaSession:
     # Start a session and initiate groups and criteria
     session = McdaSession.objects.create()
     quality_group, oper_group = create_criteria(session, user_type=user)
-    for kpi in valid_data[0]["qualityParameters"]:
+    for kpi in valid_data[0]["quality_parameters"]:
         Criterion.objects.create(
             session=session, name=kpi["name"],
             group=quality_group, direction=kpi["target"],
@@ -293,7 +310,7 @@ def calculate_kpis(valid_data: list, user: str="pd") -> McdaSession:
     alternative_prefix = "Experiment #" if user=="pd" else "Welding station #"
     for experiment in valid_data:
         kpi_dict = calculate_experiment_kpis(experiment, user)
-        name = alternative_prefix + str(experiment["experimentId"])
+        name = alternative_prefix + str(experiment["experiment_id"])
         DecisionMatrix.objects.create(
             session=session, name=name, values=kpi_dict
         )
@@ -408,23 +425,38 @@ class ExperimentKpiView(OpenApiView):
         serializer = ExperimentSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        kpi_dict = calculate_experiment_kpis(serializer.validated_data, "pd")
+        data = pd_kpi_input(serializer.validated_data)
+        kpi_dict = calculate_experiment_kpis(data, "pd")
         return Response(kpi_dict, status=status.HTTP_200_OK)
 
-@extend_schema(tags=["Decision support"], request=WeldStationSerializer, responses={200: OpenApiTypes.OBJECT})
-class WeldStationKpiView(OpenApiView):
-    """Receives a weld station, returns a KPI set."""
+@extend_schema(tags=["Decision support"])
+class ExperimentCreateView(OpenApiView, generics.CreateAPIView):
+    """Stores an experiment, returns it including its ID."""
+    serializer_class = ExperimentSerializer
+
+@extend_schema(tags=["Decision support"])
+class WeldStationCreateView(OpenApiView, generics.CreateAPIView):
+    """Stores a weld station, returns it including its ID."""
+    serializer_class = WeldStationSerializer
+
+@extend_schema(tags=["Decision support"], request=WeldingSetupSerializer,
+               responses={201: OpenApiTypes.OBJECT})
+class WeldingSetupKpiView(OpenApiView):
+    """Receives an experiment ID and a weld station ID.
+    Stores the combination, returns its KPI set and supply chain ID."""
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
         # Import here to avoid circular imports
         from .lca import build_supply_chain
 
-        serializer = WeldStationSerializer(data=request.data)
+        serializer = WeldingSetupSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
+        setup = serializer.save()
+        data = setup.as_kpi_input()
 
         results = {
+            "setup_id": setup.pk,
             "kpis": calculate_experiment_kpis(data, "kam"),
             "chain_id": build_supply_chain(data, request.user),
         }
@@ -438,26 +470,29 @@ class ExperimentComparisonInitView(OpenApiView):
         serializer = ExperimentComparisonSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        session = calculate_kpis(serializer.validated_data)
+        session = calculate_kpis(
+            [pd_kpi_input(exp) for exp in serializer.validated_data]
+        )
 
         return redirect(
             reverse("wizard", kwargs={"token": session.token, "step": 0})
         )
-        return Response({"session_id": str(session.token)}, status=status.HTTP_201_CREATED)
 
-@extend_schema(tags=["Decision support"], request=WeldStationSerializer(many=True), responses={201: inline_serializer("McdaSessionId", {"session_id": serializers.UUIDField()})})
+@extend_schema(tags=["Decision support"], request=WeldingSetupSerializer(many=True), responses={201: inline_serializer("McdaSessionId", {"session_id": serializers.UUIDField()})})
 class KamComparisonInitView(OpenApiView):
-    """Receives a weld station list, returns an MCDA session ID."""
+    """Receives a list of (experiment ID, weld station ID) pairs,
+    returns an MCDA session ID. The pairs are not stored."""
     def post(self, request):
-        serializer = WeldStationComparisonSerializer(data=request.data)
+        serializer = WeldingSetupComparisonSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        session = calculate_kpis(serializer.validated_data, user="kam")
+        valid_data = [
+            WeldingSetup(**item).as_kpi_input()
+            for item in serializer.validated_data
+        ]
+        session = calculate_kpis(valid_data, user="kam")
 
         return Response({"session_id": str(session.token)}, status=status.HTTP_201_CREATED)
-        return redirect(
-            reverse("wizard", kwargs={"token": session.token, "step": 0})
-        )
 
 class McdaWizardView(View):
     """View multiple forms, guiding the user in seting up MCDA configuration"""

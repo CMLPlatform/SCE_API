@@ -132,3 +132,14 @@ class UncertainValue:
         if isinstance(other, UncertainValue):
             return (self.min == other.min) and (self.max == other.max)
         return False
+
+
+from django.core.serializers.json import DjangoJSONEncoder
+
+
+class UncertainValueEncoder(DjangoJSONEncoder):
+    """JSON encoder storing an UncertainValue as a number or [min, max]."""
+    def default(self, o):
+        if isinstance(o, UncertainValue):
+            return [o.min, o.max] if o.is_uncertain else o.min
+        return super().default(o)

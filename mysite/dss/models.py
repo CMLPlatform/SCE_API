@@ -1,10 +1,121 @@
 import uuid
 
 from django.db import models
-from .mcda import McdaConfig, WeightConstraints, ranking_to_pairwise
 from django.core.exceptions import ValidationError
-from mysite.utils import UncertainValue
+from django.core.validators import MinValueValidator, MaxValueValidator
+from django_countries.fields import CountryField
 import pandas as pd
+
+from .mcda import McdaConfig, WeightConstraints, ranking_to_pairwise
+from mysite.utils import UncertainValue, UncertainValueEncoder
+
+POSITIVE = [MinValueValidator(0)]
+
+# -----------------------------------
+# Welding experiments and stations
+# -----------------------------------
+
+def _as_uncertain(value) -> UncertainValue:
+    """Restore an UncertainValue stored as a number or [min, max]."""
+    if isinstance(value, UncertainValue):
+        return value
+    if isinstance(value, (list, tuple)):
+        return UncertainValue(*value)
+    return UncertainValue(value)
+
+
+class Experiment(models.Model):
+    """A laser welding trial: weld parameters and resulting quality."""
+    experiment_id  = models.IntegerField(help_text="User-defined experiment number", unique=True, primary_key=True)
+    weld_length    = models.FloatField(validators=POSITIVE)
+    weld_speed     = models.FloatField(validators=POSITIVE)
+    country        = CountryField()
+    laser_power_kw = models.FloatField(validators=POSITIVE)
+    consumables    = models.JSONField(default=list, blank=True)  # [{name, flow_rate, unit, transport_mode, transport_km}]
+    quality_parameters = models.JSONField(default=list, blank=True)  # [{name, value, target}]
+
+    @property
+    def field_names(self):
+        return [ f.name for f in self._meta.fields if f.name != "id"]
+
+    def __str__(self):
+        return f"Experiment #{self.experiment_id}"
+
+    def as_kpi_input(self) -> dict:
+        return {field: getattr(self, field) for field in self.field_names}
+
+
+class WeldStation(models.Model):
+    """A welding station: hardware, operation and economic parameters."""
+    max_power_kw      = models.FloatField(verbose_name="Maximum laser power (kW)", validators=POSITIVE)
+    laser_efficiency  = models.IntegerField(
+        verbose_name="Laser efficiency (%)", help_text="Conversion efficiency (energy input to laser output)",
+        default=34, validators=[MinValueValidator(0), MaxValueValidator(100)],
+    )
+    welding_station_power_kw = models.FloatField(validators=POSITIVE)
+    n_operators = models.IntegerField(default=3, validators=POSITIVE)
+    maintenance_costs = models.FloatField(validators=POSITIVE)
+    cycle_time = models.FloatField(validators=[MinValueValidator(0.1)])
+    scrap_rate = models.FloatField(validators=[MinValueValidator(0), MaxValueValidator(0.99)])
+    recyclability = models.CharField(max_length=10)  # "low"/"medium"/"high" or a fraction
+    capex = models.IntegerField(null=True, blank=True, validators=[MinValueValidator(1)])
+    manufacturer = models.ForeignKey(
+        "dpp.Company", null=True, blank=True, on_delete=models.PROTECT, related_name="weld_stations"
+    )
+    materials = models.JSONField(default=list, blank=True)  # [{name, weight, transport_mode, transport_km}]
+    productivity = models.JSONField(default=list, blank=True)  # [{name, value, target}]
+    preprocesses = models.JSONField(default=list, blank=True, encoder=UncertainValueEncoder)   # [{name, time}]
+    postprocesses = models.JSONField(default=list, blank=True, encoder=UncertainValueEncoder)  # [{name, time}]
+
+    KPI_FIELDS = (
+        "max_power_kw", "laser_efficiency", "welding_station_power_kw",
+        "n_operators", "maintenance_costs", "cycle_time", "scrap_rate",
+        "recyclability", "capex", "manufacturer", "materials", "productivity",
+    )
+
+    def __str__(self):
+        return f"Weld station #{self.pk}"
+
+    def as_kpi_input(self) -> dict:
+        data = {field: getattr(self, field) for field in self.KPI_FIELDS}
+        for field in ("preprocesses", "postprocesses"):
+            data[field] = [
+                {**step, "time": _as_uncertain(step["time"])}
+                for step in getattr(self, field)
+            ]
+        return data
+
+
+# Used below and in the WeldingSetupSerializer
+def validate_setup_power(experiment: Experiment, station: WeldStation):
+    """The station's max power must exceed the experiment's laser power."""
+    if station.max_power_kw <= experiment.laser_power_kw:
+        raise ValidationError(
+            f"Station max power ({station.max_power_kw} kW) must be above the "
+            f"experiment's laser power ({experiment.laser_power_kw} kW)."
+        )
+
+class WeldingSetup(models.Model):
+    """Combination of one experiment and one weld station."""
+    experiment = models.ForeignKey(Experiment, on_delete=models.CASCADE, related_name="setups")
+    station    = models.ForeignKey(WeldStation, on_delete=models.CASCADE, related_name="setups")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.experiment} on {self.station}"
+
+    def clean(self):
+        validate_setup_power(self.experiment, self.station)
+
+    def as_kpi_input(self) -> dict:
+        """Flat dict of experiment and weld station data,
+        as input to calculate_experiment_kpis and build_supply_chain."""
+        return {**self.experiment.as_kpi_input(), **self.station.as_kpi_input()}
+
+
+# -----------------------------------
+# MCDA sessions & forms
+# -----------------------------------
 
 def _as_uncertain_values(values: dict):
     return {
