@@ -142,12 +142,28 @@ class TestLookup:
 # ---------------------------------------------------------------------------
 class TestSerializers(TestCase):
 
+    SUPPLY_CHAIN_BASE = {
+        "weldLength": 600,
+        "weldSpeed": 3,
+        "country": "NL",
+        "laserPowerkW": 5,
+        "weldingStationPowerkW": 1,
+        "materials": [
+            {"name": "Steel sheets", "weight": 4, "transport_km": 200},
+        ],
+        "consumables": [
+            {"name": "Argon", "flowRate": 10, "unit": "L/min", "transport_km": 100},
+        ],
+    }
+
+    def supply_chain_payload(self, **overrides):
+        return {**self.SUPPLY_CHAIN_BASE, **overrides}
+
     def test_supply_chain_process_lists(self):
-        serializer = SupplyChainRequestSerializer(data={
-            "material": "steel",
-            "preprocesses": [{"name": "alkaline_degreasing", "time": 12.5}],
-            "postprocesses": [{"name": "pickling", "time": 8}],
-        })
+        serializer = SupplyChainRequestSerializer(data=self.supply_chain_payload(
+            preprocesses=[{"name": "alkaline_degreasing", "time": 12.5}],
+            postprocesses=[{"name": "pickling", "time": 8}],
+        ))
 
         self.assertTrue(serializer.is_valid(), serializer.errors)
         self.assertEqual(
@@ -164,17 +180,15 @@ class TestSerializers(TestCase):
                         {"name": "pickling", "time": [30, 10]},
                         {"name": "pickling", "time": -1}):
             with self.subTest(process=process):
-                serializer = SupplyChainRequestSerializer(data={
-                    "material": "steel",
-                    "preprocesses": [process],
-                })
+                serializer = SupplyChainRequestSerializer(data=self.supply_chain_payload(
+                    preprocesses=[process],
+                ))
                 self.assertFalse(serializer.is_valid())
 
     def test_supply_chain_process_time_accepts_ranges(self):
-        serializer = SupplyChainRequestSerializer(data={
-            "material": "steel",
-            "preprocesses": [{"name": "pickling", "time": [10, 30]}],
-        })
+        serializer = SupplyChainRequestSerializer(data=self.supply_chain_payload(
+            preprocesses=[{"name": "pickling", "time": [10, 30]}],
+        ))
 
         self.assertTrue(serializer.is_valid(), serializer.errors)
         self.assertEqual(
@@ -183,7 +197,7 @@ class TestSerializers(TestCase):
         )
 
     def test_supply_chain_process_lists_default_to_empty(self):
-        serializer = SupplyChainRequestSerializer(data={"material": "steel"})
+        serializer = SupplyChainRequestSerializer(data=self.supply_chain_payload())
 
         self.assertTrue(serializer.is_valid(), serializer.errors)
         self.assertEqual(serializer.validated_data["preprocesses"], [])
