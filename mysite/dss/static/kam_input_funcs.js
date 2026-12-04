@@ -98,14 +98,14 @@ function createPanel(idx) {
       labelWrap('Aluminium (filler wire)', 'kg/h', numInput('aluminium', 0, {step: 0.001})),
     )}
 
-    ${sectionHeader('Quality parameters', 'Targets: Porosity → min · Tensile strength → max · Weld depth → 3.5')}
+    ${sectionHeader('Experiment test results', 'Targets: Porosity → min · Tensile strength → max · Weld depth → 3.5')}
     ${grid3(
       labelWrap('Porosity', '',         numInput('porosity', 0.0, {step: 0.01})),
       labelWrap('Tensile strength', '', numInput('tensile', 0.0, {step: 0.01})),
       labelWrap('Weld depth', 'mm',     numInput('weldDepth', 0.0, {step: 0.1})),
     )}
 
-    ${sectionHeader('Productivity', 'Targets: Automation → max · Specialisation → min · Monitoring → min · Lead time → min · Saturation → max')}
+    ${sectionHeader('Productivity of the welding station or welding setup', 'Targets: Automation → max · Specialisation → min · Monitoring → min · Lead time → min · Saturation → max')}
 
     ${grid2(
       labelWrap('Automation level', '', selectInput('automation', QUALITY_OPTIONS, 'medium')),
