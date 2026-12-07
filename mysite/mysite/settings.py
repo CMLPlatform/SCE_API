@@ -87,7 +87,7 @@ INSTALLED_APPS = [
     'django_countries',
     'django_extensions',
     'crispy_forms',
-    'crispy_tailwind',
+    'crispy_bootstrap5',
     'api',
     'accounts',
     'dpp.apps.DppConfig',
@@ -125,7 +125,8 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'mysite.wsgi.application'
 
-CRISPY_TEMPLATE_PACK = 'tailwind'
+CRISPY_ALLOWED_TEMPLATE_PACKS = 'bootstrap5'
+CRISPY_TEMPLATE_PACK = 'bootstrap5'
 
 
 # Database
@@ -201,8 +202,8 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 10_485_760  # 10 MB request body (non-file)
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # Redirect users to the homepage
-LOGIN_REDIRECT_URL = "/dpp/welcome"
-LOGOUT_REDIRECT_URL = "/dpp/welcome"
+LOGIN_REDIRECT_URL = "/dpp/welcome/"
+LOGOUT_REDIRECT_URL = "/"
 
 # REST API: login required unless a view explicitly allows otherwise.
 REST_FRAMEWORK = {
