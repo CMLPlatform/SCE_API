@@ -849,14 +849,9 @@ def convert_dpp_to_brightway(processes: list, db_name: str, target_biosphere: st
             sign = 1 if exc.direction == 'in' else -1
             if exc.type == "waste":
                 sign *= -1
-            try:  # Find the source DB of background processes
-                source_db = source_process.database
-                db_code = source_process.db_code
-            except AttributeError:
-                source_db = db_name
-                db_code = source_process.pk
             exchanges.append({
-                "input": (source_db, db_code),
+                # look up background database by inspecting source_process
+                "input": background_key(source_process) or (db_name, source_process.pk),
                 "amount": sign * exc.amount,
                 "type": "technosphere",
                 "unit": exc.product.model.unit,

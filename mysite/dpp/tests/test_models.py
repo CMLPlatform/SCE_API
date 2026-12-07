@@ -608,6 +608,27 @@ class ProductionLineTest(SupplyChainTestCase):
             name="Raw production", facility=self.facility, functional_flow=self.raw)
         self.assertEqual(self.line.check_missing_origins(), "")
 
+    def test_check_missing_origins_ignores_generated_waste_outputs(self):
+        cleaner = make_product("Cleaner", unit="kg")
+        add_exchange(self.p1, cleaner, 1, type_="cons")
+        waste = SecondaryProduct.objects.get(name="waste Cleaner")
+
+        message = self.line.check_missing_origins()
+
+        self.assertIn("Raw", message)
+        self.assertNotIn(str(waste), message)
+
+    def test_create_transport_ignores_generated_waste_outputs(self):
+        cleaner = make_product("Cleaner", unit="kg")
+        add_exchange(self.p1, cleaner, 1, type_="cons")
+        waste = SecondaryProduct.objects.get(name="waste Cleaner")
+
+        self.line.create_transport()
+
+        self.assertFalse(Transport.objects.filter(
+            production_line=self.line, product=waste
+        ).exists())
+
     def test_create_transport_only_for_inputs_from_outside_the_line(self):
         self.line.create_transport()
         transports = Transport.objects.filter(production_line=self.line)

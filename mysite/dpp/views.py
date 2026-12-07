@@ -193,7 +193,7 @@ for model in [
     LifeCycleEvent, InspectionEvent, MaintenanceEvent, DisassemblyEvent,
     ImpactCategory, SustainabilityEvaluation, SustainabilityScore,
     CircularityEvaluation, CircularityIndicator,
-    CircularityScore, CircularityTracker,
+    CircularityScore, CircularityTracker, Publisher,
 ]:
     views.update(make_crud_views(model))
 

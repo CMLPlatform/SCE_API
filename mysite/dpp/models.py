@@ -660,7 +660,11 @@ class ProductionLine(models.Model):
         """Check which inputs are not produced anywhere.
         """
         missing = []
-        for input in Flow.objects.filter(exchanged_by__process__in=self.bop.all()):
+        inputs = Flow.objects.filter(
+            exchanged_by__process__in=self.bop.all(),
+            exchanged_by__direction="in",
+        ).distinct()
+        for input in inputs:
             if not (hasattr(input, 'produced_by') or hasattr(input, 'manufacturing_info')):
                 missing.append(str(input))
         if missing:
@@ -673,7 +677,8 @@ class ProductionLine(models.Model):
         """
         processes = self.bop.all()
         inputs = Flow.objects.filter(
-            exchanged_by__process__in=processes
+            exchanged_by__process__in=processes,
+            exchanged_by__direction="in",
         ).exclude(produced_by__in=processes).distinct()
         for prod in inputs:
             if not Transport.objects.filter(production_line=self, product=prod).exists():
@@ -1498,6 +1503,7 @@ class Publisher(models.Model):
             list[dict]: One dict per problem, with keys 'message' (str) and
             'fixes' (list of (label, url) tuples). An empty list means no problems.
         """
+        from . import lca  # Import here to avoid circular imports
         pl = self.production_line
         fp = pl.final_product
         back = reverse('dpp:publisher_detail', args=[self.pk])
@@ -1516,7 +1522,7 @@ class Publisher(models.Model):
                            f"Add that process, or set '{fp}' as the main output of the last process.")
             issues.append({'message': message, 'fixes': [
                 ("Add the final process", link('process_add', production_line=pl.pk, functional_flow=fp.pk)),
-                ("Open the production line", reverse('dpp:production_line_detail', args=[pl.pk])),
+                ("Open the production line", reverse('dpp:productionline_detail', args=[pl.pk])),
             ]})
 
         inputs = Flow.objects.filter(exchanged_by__process__in=processes).distinct()

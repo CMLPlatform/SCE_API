@@ -5,7 +5,7 @@
 <nav aria-label="breadcrumb">
   <ol class="breadcrumb">
     <li class="breadcrumb-item"><a href="{% url 'dpp:productionline_list' %}">Production lines</a></li>
-    <li class="breadcrumb-item"><a href="{% url 'dpp:production_line_detail' object.production_line.pk %}#processes">{{ object.production_line }}</a></li>
+    <li class="breadcrumb-item"><a href="{% url 'dpp:productionline_detail' object.production_line.pk %}#processes">{{ object.production_line }}</a></li>
     <li class="breadcrumb-item active" aria-current="page">{{ object }}</li>
   </ol>
 </nav>

@@ -61,7 +61,7 @@ class SeedDemoTests(TestCase):
         line = ProductionLine.objects.get(name=LINE_NAME)
         aggregated = ManufacturingProcess.objects.get(functional_flow=line.final_product, backgroundprocess__isnull=True)
         self.client.force_login(line.created_by)
-        response = self.client.get(reverse("dpp:production_line_detail", args=[line.pk]))
+        response = self.client.get(reverse("dpp:productionline_detail", args=[line.pk]))
         code = response.context["mermaid_code"]
         self.assertIsNone(re.search(rf"\ba{aggregated.pk}\b", code), code)
         for process in line.bop.all():
@@ -73,9 +73,9 @@ class SeedDemoTests(TestCase):
         self.client.force_login(line.created_by)
         welding = Process.objects.get(name="Dynamic beam laser welding")
         for url in [
-            reverse("dpp:production_line_detail", args=[line.pk]),
+            reverse("dpp:productionline_detail", args=[line.pk]),
             reverse("dpp:process_detail", args=[welding.pk]),
-            reverse("dpp:product_detail", args=[line.final_product.pk]),
+            reverse("dpp:productmodel_detail", args=[line.final_product.pk]),
             reverse("dpp:publisher_detail", args=[line.publisher.pk]),
             reverse("dpp:sustainabilityevaluation_list"),
         ]:
@@ -94,17 +94,21 @@ class SeedDemoTests(TestCase):
         model = line.final_product.model
         batch = ProductBatch.objects.create(model=model, batch_number=1, GTIN="0000000000000")
         self.client.force_login(line.created_by)
-        response = self.client.get(reverse("dpp:product_detail", args=[batch.pk]))
+        response = self.client.get(reverse("dpp:productmodel_detail", args=[batch.pk]))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["opts"].model_name, "productbatch")
 
 
 class ExampleRequestTests(TestCase):
-    """The example requests in dss/examples/ are accepted by the API."""
+    """The example requests in dss/examples/ are accepted by the API.
+    Key account manager requests follow the three steps of the README:
+    store experiments, store stations, then send setups that refer to them."""
+
+    def post_json(self, endpoint, data):
+        return self.client.post(endpoint, data=json.dumps(data), content_type="application/json")
 
     def post(self, endpoint, file):
-        data = json.loads((EXAMPLES / file).read_text())
-        return self.client.post(endpoint, data=json.dumps(data), content_type="application/json")
+        return self.post_json(endpoint, json.loads((EXAMPLES / file).read_text()))
 
     def test_process_developer_examples(self):
         response = self.post("/dss/experiment/", "pd_experiment_single.json")
@@ -115,12 +119,36 @@ class ExampleRequestTests(TestCase):
         self.assertIn("/step/0/", response["Location"])
 
     def test_key_account_manager_examples(self):
-        response = self.post("/dss/welding-station/", "kam_welding_station_single.json")
-        self.assertEqual(response.status_code, 200, response.content)
-        self.assertGreater(response.json()["Total production costs"], 0)
-        response = self.post("/dss/welding-stations/", "kam_welding_stations.json")
+        for experiment in json.loads((EXAMPLES / "kam_experiments.json").read_text()):
+            response = self.post_json("/dss/experiment/create/", experiment)
+            self.assertEqual(response.status_code, 201, response.content)
+        station_ids = []
+        for station in json.loads((EXAMPLES / "kam_welding_stations.json").read_text()):
+            response = self.post_json("/dss/welding-station/create/", station)
+            self.assertEqual(response.status_code, 201, response.content)
+            station_ids.append(response.json()["id"])
+        # The file holds the station IDs of an empty database: use the real ones
+        setups = json.loads((EXAMPLES / "kam_welding_setups.json").read_text())
+        for setup, station_id in zip(setups, station_ids, strict=True):
+            setup["station"] = station_id
+
+        self.client.force_login(User.objects.create_user(username="kam"))
+        response = self.post_json("/dss/welding-setup/", setups[0])
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertGreater(response.json()["kpis"]["Total production costs"], 0)
+
+        response = self.post_json("/dss/welding-stations/", setups)
         self.assertEqual(response.status_code, 201, response.content)
         self.assertIn("session_id", response.json())
+
+    def test_dss_sessions_from_examples(self):
+        """seed_demo starts one decision-support session per role from the examples."""
+        from dpp.management.commands.seed_demo import create_dss_sessions
+        links = create_dss_sessions()
+        self.assertEqual(set(links), {"process developer", "key account manager"})
+        for link in links.values():
+            self.assertIn("/step/0/", link)
+        self.assertEqual(McdaSession.objects.count(), 2)
 
 
 class PublisherViewTests(TestCase):

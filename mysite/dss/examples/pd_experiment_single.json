@@ -9,12 +9,16 @@
     {
       "name": "Argon",
       "flowRate": 1.2,
-      "unit": "m3/h"
+      "unit": "m3/h",
+      "transport_mode": "truck",
+      "transport_km": 300
     },
     {
       "name": "Aluminium filler wire",
       "flowRate": 0.3,
-      "unit": "kg/h"
+      "unit": "kg/h",
+      "transport_mode": "truck",
+      "transport_km": 500
     }
   ],
   "qualityParameters": [

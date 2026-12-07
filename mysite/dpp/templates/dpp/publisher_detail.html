@@ -34,7 +34,7 @@
 
 {% block detail_body %}
 {% if object.error_message %}
-<div class="alert alert-danger d-flex gap-2" role="alert"><i class="bi bi-x-circle" aria-hidden="true"></i><div>{{ object.error_message }}{% if object.status == 0 and object.production_line.final_product %} <a class="alert-link" href="{% url 'dpp:product_detail' object.production_line.final_product.pk %}">Open the final product to add the missing data</a>.{% endif %}</div></div>
+<div class="alert alert-danger d-flex gap-2" role="alert"><i class="bi bi-x-circle" aria-hidden="true"></i><div>{{ object.error_message }}{% if object.status == 0 and object.production_line.final_product %} <a class="alert-link" href="{% url 'dpp:productmodel_detail' object.production_line.final_product.pk %}">Open the final product to add the missing data</a>.{% endif %}</div></div>
 {% endif %}
 
 <div class="row g-4">

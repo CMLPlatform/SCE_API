@@ -427,9 +427,18 @@ class TestConvertDppToBrightway(TestCase):
         def exchanges_for_process(process):
             return [waste_exchange] if process is proc else []
 
+        def background_by_pk(**kwargs):
+            """The market is a stored BackgroundProcess in an installed database."""
+            found = MagicMock()
+            found.first.return_value = market if kwargs.get("pk") == market.pk else None
+            return found
+
+        self.mock_bwd.databases = {BAFU_DB: {}}
         with patch("dpp.lca.ProductExchange") as MockPE, \
              patch("dpp.lca.EnvExchange") as MockEE, \
+             patch("dpp.lca.BackgroundProcess.objects") as MockBP, \
              patch("dpp.lca._find_waste_treatment_market", return_value=market):
+            MockBP.filter.side_effect = background_by_pk
             MockPE.objects.filter.side_effect = lambda **kwargs: exchanges_for_process(
                 kwargs["process"]
             )
@@ -682,8 +691,8 @@ class TestEmissionsInTheMethodsBiosphere(TestCase):
              patch("dpp.lca.get_biosphere_db"), \
              patch("dpp.lca.find_biosphere_flow", return_value=self.EI), \
              patch("dpp.lca._ecoinvent_to_ef_codes", return_value=mapping), \
-             patch("dpp.models.ProductExchange") as MockPE, \
-             patch("dpp.models.EnvExchange") as MockEE:
+             patch("dpp.lca.ProductExchange") as MockPE, \
+             patch("dpp.lca.EnvExchange") as MockEE:
             mock_bwd.databases = {}
             mock_bwd.get_activity.return_value = {"unit": "kilogram"}
             MockPE.objects.filter.return_value = []

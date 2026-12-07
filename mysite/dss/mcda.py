@@ -397,21 +397,15 @@ def get_active_constraints(config: McdaConfig) -> WeightConstraints:
     - specific lower/upper bounds are not activated;
     - only natural simplex bounds 0 <= w <= 1 are used.
     """
-    scenarios = ("random", "bounded", "ordered", "bounded_ordered")
-    if config.scenario not in scenarios:
-        raise ValueError(
-            "scenario must be either "
-            "'random', 'bounded', 'ordered', or 'bounded_ordered'"
-        )
     groups = config.groups or {}
     given = config.constraints or WeightConstraints()
-    use_bounds = config.scenario in ("bounded", "bounded_ordered")
-    use_order = config.scenario in ("ordered", "bounded_ordered")
+    use_bounds = config.scenario.startswith("bounded")
+    use_order = config.scenario.endswith("ordered")
 
     def bounds(names, user_bounds):
         """User bounds where given and active, else the natural bounds 0 <= w <= 1."""
         user_bounds = (user_bounds or {}) if use_bounds else {}
-        return {n: user_bounds.get(n, (0.0, 1.0)) for n in names}
+        return {n: user_bounds.get(n, UncertainValue(0.0, 1.0)) for n in names}
 
     # Build new constraints: never change config.constraints itself
     active = WeightConstraints()

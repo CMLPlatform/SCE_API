@@ -96,7 +96,7 @@
           <ul class="list-group list-group-flush">
             {% for flow in missing_bom %}
             <li class="list-group-item d-flex justify-content-between align-items-center">
-              <a href="{% url 'dpp:product_detail' flow.product.pk %}">{{ flow.product.model.name }}</a>
+              <a href="{% url 'dpp:productmodel_detail' flow.product.pk %}">{{ flow.product.model.name }}</a>
               <span class="badge rounded-pill text-bg-light">{{ flow.type }}</span>
             </li>
             {% empty %}

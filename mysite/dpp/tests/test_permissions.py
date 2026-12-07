@@ -144,7 +144,7 @@ class WebViewTests(OwnershipTestCase):
             reverse("dpp:productionline_delete", args=[self.alice_line.pk]),
             reverse("dpp:process_detail", args=[self.alice_process.pk]),
             reverse("dpp:transport_subset", args=[self.alice_line.pk]),
-            reverse("dpp:product_detail", args=[self.alice_line.final_product.pk]),
+            reverse("dpp:productmodel_detail", args=[self.alice_line.final_product.pk]),
             reverse("dpp:productmodel_update", args=[self.alice_line.final_product.pk]),
         ]:
             self.assertEqual(self.client.get(url).status_code, 404, url)
@@ -156,14 +156,14 @@ class WebViewTests(OwnershipTestCase):
 
     def test_cannot_recalculate_other_users_product(self):
         self.client.force_login(self.bob)
-        url = reverse("dpp:product_detail", args=[self.alice_line.final_product.pk])
+        url = reverse("dpp:productmodel_detail", args=[self.alice_line.final_product.pk])
         self.assertEqual(self.client.post(url, {"recalculate": "1"}).status_code, 404)
 
     def test_owner_and_shared_products_open(self):
         shared = ProductModel.objects.create(name="Catalogue screw")
         self.client.force_login(self.alice)
         for pk in (self.alice_line.final_product.pk, shared.pk):
-            url = reverse("dpp:product_detail", args=[pk])
+            url = reverse("dpp:productmodel_detail", args=[pk])
             self.assertEqual(self.client.get(url).status_code, 200, url)
 
     def test_cannot_add_process_to_other_users_line(self):

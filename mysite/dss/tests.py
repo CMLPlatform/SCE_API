@@ -1417,8 +1417,14 @@ class ActiveConstraintsTests(TestCase):
 
     def test_bounded_keeps_user_bounds_and_does_not_change_config(self):
         from .mcda import get_active_constraints
-        given = WeightConstraints(criterion={"a": (0.5, 0.6)}, criterion_order=[("a", "b")])
+        given = WeightConstraints(
+            criterion={"a": UncertainValue(0.5, 0.6)},
+            criterion_order=[("a", "b")],
+        )
         active = get_active_constraints(self.config("bounded", constraints=given))
-        self.assertEqual(active.criterion, {"a": (0.5, 0.6), "b": (0.0, 1.0), "c": (0.0, 1.0)})
+        self.assertEqual(
+            active.criterion,
+            {"a": UncertainValue(0.5, 0.6), "b": UncertainValue(0.0, 1.0), "c": UncertainValue(0.0, 1.0)},
+        )
         self.assertEqual(active.criterion_order, [])     # bounded: no ordering
         self.assertEqual(given.criterion_order, [("a", "b")])  # user settings unchanged

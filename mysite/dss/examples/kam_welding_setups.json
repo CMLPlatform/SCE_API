@@ -1,0 +1,20 @@
+[
+  {
+    "experiment": 201,
+    "station": 1,
+    "cycleTime": 75,
+    "scrapRate": 0.03
+  },
+  {
+    "experiment": 202,
+    "station": 2,
+    "cycleTime": 68,
+    "scrapRate": 0.02
+  },
+  {
+    "experiment": 203,
+    "station": 3,
+    "cycleTime": 90,
+    "scrapRate": 0.04
+  }
+]
