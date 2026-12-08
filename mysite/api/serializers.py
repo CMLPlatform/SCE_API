@@ -10,7 +10,7 @@ class DocumentLinkSerializer(serializers.ModelSerializer):
         model = Document
         fields=['file_url']
     
-    def get_file_url(self, document: Document):
+    def get_file_url(self, document: Document) -> str:
         request = self.context.get('request')
         file_url = document.file.url
         return request.build_absolute_uri(file_url)
@@ -75,7 +75,7 @@ class DppDetailsSerializer(serializers.ModelSerializer):
         model = DppDetails
         exclude = ['product']
     
-    def get_compliance_documents(self, obj):
+    def get_compliance_documents(self, obj) -> dict[str, str]:
         doc_dict = {}
         for doc in obj.compliance_documents.all():
             doc_dict.setdefault(doc.type, []).append(doc.file.url)
@@ -251,33 +251,15 @@ class FlowSerializer(serializers.ModelSerializer):
     details = DppDetailsSerializer(read_only=True, allow_null=True)
     # sustainability_evaluation = SustainabilityEvaluationSerializer(many=True, allow_null=True)
     # circularity_evaluation = CircularityEvaluationSerializer(many=True, allow_null=True)
-    latest_socioecon_evaluation = serializers.SerializerMethodField()
-    latest_environmental_evaluation = serializers.SerializerMethodField()
-    latest_circularity_evaluation = serializers.SerializerMethodField()
+    latest_socioecon_evaluation = SustainabilityEvaluationSerializer(read_only=True, allow_null=True)
+    latest_environmental_evaluation = SustainabilityEvaluationSerializer(read_only=True, allow_null=True)
+    latest_circularity_evaluation = CircularityEvaluationSerializer(read_only=True, allow_null=True)
     manufacturing_info = ManufacturingProcessSerializer(allow_null=True)
 
     class Meta:
         model = Flow
         fields = '__all__'
         depth = 1
-
-    def get_latest_socioecon_evaluation(self, obj):
-        latest = obj.sustainability_evaluation.order_by('-assessment_date').first()
-        if latest is None:
-            return None
-        return SustainabilityEvaluationSerializer(latest).data
-
-    def get_latest_environmental_evaluation(self, obj):
-        latest = obj.sustainability_evaluation.order_by('-assessment_date').first()
-        if latest is None:
-            return None
-        return SustainabilityEvaluationSerializer(latest).data
-
-    def get_latest_circularity_evaluation(self, obj):
-        latest = obj.circularity_evaluation.order_by('-assessment_date').first()
-        if latest is None:
-            return None
-        return CircularityEvaluationSerializer(latest).data
 
 class ProductModelSerializer(FlowSerializer):
     class Meta(FlowSerializer.Meta):

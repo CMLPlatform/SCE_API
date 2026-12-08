@@ -232,7 +232,22 @@ class Flow(models.Model):
             return self.produced_by.facility.operator
         except AttributeError:
             return None
-    
+
+    @property
+    def latest_socioecon_evaluation(self):
+        """Most recent socioeconomic SustainabilityEvaluation, or None."""
+        return self.sustainability_evaluation.filter(is_environmental=False).order_by('-assessment_date').first()
+
+    @property
+    def latest_environmental_evaluation(self):
+        """Most recent environmental SustainabilityEvaluation (LCA), or None."""
+        return self.sustainability_evaluation.filter(is_environmental=True).order_by('-assessment_date').first()
+
+    @property
+    def latest_circularity_evaluation(self):
+        """Most recent CircularityEvaluation, or None."""
+        return self.circularity_evaluation.order_by('-assessment_date').first()
+
     #TODO: only works for linear supply chains. No infinite loop detection. Fix with Leontief matrix.
     def calc_composition(self, main_line):
         """

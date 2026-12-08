@@ -706,6 +706,8 @@ class McdaCalculationView(OpenApiView):
         return Response(self.serialize_results(result), status=status.HTTP_200_OK)
 
 
+@extend_schema(tags=["Decision support"], request=SupplyChainRequestSerializer,
+               responses={201: inline_serializer("SupplyChainCreated", {"chain_id": serializers.IntegerField()})})
 class SupplyChainCreateView(APIView):
     """Receives process names and parameters, returns a supply chain ID"""
     def post(self, request):

@@ -4,6 +4,7 @@ from functools import lru_cache
 
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.serializers import ValidationError
 from .models import (  # McdaSession for choices lists
@@ -55,6 +56,14 @@ def _validate_uncertain(v, positive: bool=False) -> UncertainValue:
             raise ValueError(f"First must be ≤ second value: {result}.")
     return result
 
+@extend_schema_field({
+    "oneOf": [
+        {"type": "number", "minimum": 0},
+        {"type": "array", "items": {"type": "number", "minimum": 0},
+         "minItems": 2, "maxItems": 2},
+    ],
+    "description": "A single value, or a [min, max] range.",
+})
 class RangeField(serializers.Field):
     """Field accepting both a single number and a range (min, max)"""
     def to_internal_value(self, value):
@@ -83,12 +92,12 @@ class ConsumableSerializer(FlowSerializer):
 class WeldMaterialSerializer(FlowSerializer):
     weight = serializers.FloatField(min_value=0)
 
-class ProcessSerializer(serializers.Serializer):
+class PrePostProcessSerializer(serializers.Serializer):
     name = serializers.ChoiceField(choices=PROCESS_NAMES)
     time = RangeField()
 
-class ProcessListSerializer(serializers.ListSerializer):
-    child = ProcessSerializer()
+class PrePostListSerializer(serializers.ListSerializer):
+    child = PrePostProcessSerializer()
 
 class SupplyChainRequestSerializer(serializers.Serializer):
     weldLength = serializers.FloatField(min_value=0, source="weld_length")
@@ -103,8 +112,8 @@ class SupplyChainRequestSerializer(serializers.Serializer):
     )
     materials = WeldMaterialSerializer(many=True)
     consumables = ConsumableSerializer(many=True)
-    preprocesses = ProcessListSerializer(required=False, default=list)
-    postprocesses = ProcessListSerializer(required=False, default=list)
+    preprocesses = PrePostListSerializer(required=False, default=list)
+    postprocesses = PrePostListSerializer(required=False, default=list)
 
 class KpiSerializer(serializers.Serializer):
     name = serializers.CharField()
@@ -253,8 +262,8 @@ class WeldingSetupSerializer(serializers.ModelSerializer):
     cycleTime = serializers.FloatField(min_value=0.1, source="cycle_time")
     scrapRate = serializers.FloatField(min_value=0, max_value=0.99, source="scrap_rate")
     productivity = serializers.ListField(child=KpiSerializer(), required=False, default=list)
-    preprocesses = serializers.ListField(child=ProcessSerializer(), required=False, default=list)
-    postprocesses = serializers.ListField(child=ProcessSerializer(), required=False, default=list)
+    preprocesses = serializers.ListField(child=PrePostListSerializer(), required=False, default=list)
+    postprocesses = serializers.ListField(child=PrePostListSerializer(), required=False, default=list)
 
     class Meta:
         model = WeldingSetup
