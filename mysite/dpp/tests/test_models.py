@@ -206,6 +206,26 @@ class FlowCompositionTests(SupplyChainTestCase):
         result = self.final.calc_composition(self.line)
         self.assertAlmostEqual(result[self.copper], 6 * grams(5) - grams(1))
 
+    def test_calc_composition_scales_by_process_reference_amount(self):
+        # P1 now makes 2 parts from 2 raw, so final = 3 part = 3 raw
+        self.p1.amount = 2
+        self.p1.save()
+        result = self.final.calc_composition(self.line)
+        self.assertAlmostEqual(result[self.copper], 3 * grams(5))
+
+    def test_calc_composition_resolves_loops(self):
+        # part = 2 raw + 0.1 final, final = 3 part
+        # => part = 2 raw + 0.3 part => part = 2/0.7 raw, final = 6/0.7 raw
+        add_exchange(self.p1, self.final, 0.1)
+        result = self.final.calc_composition(self.line)
+        self.assertAlmostEqual(result[self.copper], 6 / 0.7 * grams(5))
+
+    def test_calc_composition_raises_on_unsolvable_loop(self):
+        # part = 2 raw + 1/3 final = 2 raw + 1 part: no finite solution
+        add_exchange(self.p1, self.final, 1 / 3)
+        with self.assertRaises(ValueError):
+            self.final.calc_composition(self.line)
+
     def test_get_composition_stores_rows_and_caches_them(self):
         rows = self.final.get_composition()
         self.assertEqual(len(rows), 1)

@@ -248,29 +248,81 @@ class Flow(models.Model):
         """Most recent CircularityEvaluation, or None."""
         return self.circularity_evaluation.order_by('-assessment_date').first()
 
-    #TODO: only works for linear supply chains. No infinite loop detection. Fix with Leontief matrix.
     def calc_composition(self, main_line):
         """
-        Recursively collect the Composition of components,
-        by searching upstream processes.
-        Returns a dict of {crm_id: country_code}.
+        Calculate the material composition of this product from its supply chain.
+
+        Products made by a Process of `main_line` (foreground) are resolved
+        through their component and waste exchanges. Other products
+        (background) use their stored Composition. The foreground is solved
+        as a Leontief system, to support loops (e.g. recycling):
+
+            C = A·C + B   =>   (I - A)·C = B
+
+        A[i, j]: amount of foreground product j per unit of product i
+        B[i, m]: grams of material m per unit of product i, via background inputs
+        Waste exchanges count negatively.
+        Returns a dict of {Material: grams}.
         """
-        composition = defaultdict(float)
-        
-        # Use known composition for this product, if it comes from background
-        if not hasattr(self, 'produced_by') or self.produced_by.production_line != main_line:
-            if any(bom := self.composition.all()):
-                for entry in bom:
-                    composition[entry.material] = entry.quantity * CONVERSIONS[entry.unit] * 1000
-            return composition
-        
-        # Recurse into components
-        for input in self.produced_by.prod_exchanges.filter(type__in=['prod', 'waste']):
-            component_bom = input.product.calc_composition(main_line)
-            plm = -1 if input.type == 'waste' else 1 # Subtract waste materials
-            for material, value in component_bom.items():
-                composition[material] += input.amount * value * plm
-        return composition
+        def is_foreground(flow):
+            process = getattr(flow, 'produced_by', None)
+            return process is not None and process.production_line_id == main_line.pk
+
+        def background_bom(flow):
+            return {
+                entry.material: entry.quantity * CONVERSIONS[entry.unit] * 1000
+                for entry in flow.composition.select_related('material')
+            }
+
+        if not is_foreground(self):
+            return defaultdict(float, background_bom(self))
+
+        # Collect the foreground products reachable from self (row 0)
+        index = {}   # Flow pk -> row
+        rows = []    # per row: [(input product, signed amount per unit output)]
+        queue = [self]
+        while queue:
+            flow = queue.pop()
+            if flow.pk in index:
+                continue
+            index[flow.pk] = len(rows)
+            process = flow.produced_by
+            exchanges = (process.prod_exchanges
+                         .filter(type__in=['prod', 'waste'])
+                         .select_related('product__produced_by'))
+            inputs = [
+                (ex.product, (-1 if ex.type == 'waste' else 1) * ex.amount / process.amount)
+                for ex in exchanges
+            ]
+            rows.append(inputs)
+            queue.extend(p for p, _ in inputs if p.pk not in index and is_foreground(p))
+
+        # Fill A (foreground inputs) and B (materials from background inputs)
+        n = len(rows)
+        A = np.zeros((n, n))
+        B = defaultdict(lambda: np.zeros(n))   # Material -> column of B
+        boms = {}
+        for i, inputs in enumerate(rows):
+            for product, amount in inputs:
+                if product.pk in index:
+                    A[i, index[product.pk]] += amount
+                    continue
+                if product.pk not in boms:
+                    boms[product.pk] = background_bom(product)
+                for material, grams in boms[product.pk].items():
+                    B[material][i] += amount * grams
+
+        if not B:
+            return defaultdict(float)
+        materials = list(B)
+        try:
+            C = np.linalg.solve(np.eye(n) - A, np.column_stack([B[m] for m in materials]))
+        except np.linalg.LinAlgError as exc:
+            raise ValueError(
+                f"Cannot calculate the composition of {self}: a loop in its "
+                "supply chain consumes as much of a product as it produces."
+            ) from exc
+        return defaultdict(float, zip(materials, C[0]))
 
     def get_composition(self, recalculate=False):
         """Make a Composition table for this product.
