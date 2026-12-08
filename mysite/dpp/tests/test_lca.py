@@ -16,8 +16,9 @@ import datetime
 from types import SimpleNamespace
 from unittest.mock import Mock, MagicMock, patch
 from ..models import (
-    BackgroundProcess, CONVERSIONS, ImpactCategory, ImpactIndicator, IndicatorSet,
-    EnvExchange, ProductExchange, ProductModel, SecondaryProduct, Transport,
+    Activity, BackgroundProcess, CONVERSIONS, EnvExchange,
+    ImpactCategory, ImpactIndicator, IndicatorSet,
+    ProductExchange, ProductModel, SecondaryProduct, Transport,
 )
 from dpp.lca import (
     BIOSPHERE, ECOINVENT, BAFU_DB, BONSAI_DB,
@@ -505,8 +506,36 @@ class TestWasteTreatmentLookup(TestCase):
         self.assertEqual(find_treatment.call_args.args[0], BAFU_DB)
         self.assertEqual(find_treatment.call_args.args[1].pk, self.waste.pk)
 
+    def test_market_linked_by_the_user_is_kept(self):
+        self.market.database, self.market.db_code = "ecoinvent-3.10", "recycling-7"
+        self.market.save()
+        with patch("dpp.lca.bwd.databases", {}), \
+             patch("dpp.lca.find_waste_treatment") as find_treatment:
+            _assign_waste_treatment_markets([self.market])  # no background needed
+
+        find_treatment.assert_not_called()
+        self.market.refresh_from_db()
+        self.assertEqual((self.market.database, self.market.db_code), ("ecoinvent-3.10", "recycling-7"))
+
     def test_finds_market_through_its_waste_input(self):
         self.assertEqual(_find_waste_treatment_market(self.waste), self.market)
+
+    def test_market_of_manually_added_waste_is_assigned(self):
+        """A waste that the user added is a plain ProductModel, not a SecondaryProduct."""
+        scrap = ProductModel.objects.create(name="Aluminium scrap", unit="kg")
+        ProductExchange.objects.create(
+            process=Activity.objects.create(name="cutting"), product=scrap,
+            amount=0.1, direction="out", type="waste",
+        )
+        market = _find_waste_treatment_market(scrap)
+        activity = MagicMock()
+        activity.key = (BAFU_DB, "scrap-treatment")
+        with patch("dpp.lca.bwd.databases", {BAFU_DB: True}), \
+             patch("dpp.lca.find_waste_treatment", return_value=activity):
+            _assign_waste_treatment_markets([market])
+
+        market.refresh_from_db()
+        self.assertEqual((market.database, market.db_code), (BAFU_DB, "scrap-treatment"))
 
 class TestConvertBrightwayToBackground(TestCase):
     def make_activity(self, code, exchanges, name="activity", comment=""):

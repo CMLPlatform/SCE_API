@@ -20,7 +20,7 @@ from dpp.models import (
     BackgroundProcess, Company, Component, Composition, DppDetails, Emission, EnvExchange, Facility,
     ImpactCategory, ImpactIndicator, Institution, ManufacturingProcess, Material, Metadata, Process,
     ProductBatch, ProductExchange, ProductItem, ProductModel, ProductProperties,
-    ProductionLine, Publisher, SustainabilityEvaluation, SustainabilityScore,
+    ProductionLine, Publisher, SecondaryProduct, SustainabilityEvaluation, SustainabilityScore,
     Transport,
 )
 
@@ -169,8 +169,9 @@ def load_demo_data(user) -> ProductionLine:
     add(leak_test, "Electricity, medium voltage, DE", 0.05, "ener")
 
     # Stand-ins for the average market processes that normally come from the LCA
-    # database, so that every input (and the waste) has a known origin.
-    for name in [*PURCHASED, *WASTE]:
+    # database, so that every input has a known origin. Waste outputs (the scrap,
+    # and the waste of each consumable) got a waste treatment market when saved.
+    for name in PURCHASED:
         BackgroundProcess.objects.create(
             name=f"market for {name}", functional_flow=products[name], facility=supplier_site,
             database="Demo stand-in (no LCA data)", type="market",
@@ -250,6 +251,12 @@ def remove_demo_data():
         names = [FINAL_PRODUCT, *PURCHASED, *INTERMEDIATE, *WASTE]
         BackgroundProcess.objects.filter(functional_flow__productmodel__name__in=names).delete()
         ManufacturingProcess.objects.filter(functional_flow__productmodel__name__in=names).delete()  # aggregated line
+        # Waste treatment markets of the scrap and of the consumables' waste, unless
+        # other data still uses that waste (generated wastes are shared by name)
+        for waste in ProductModel.objects.filter(name__in=WASTE):
+            ProductExchange._cleanup_waste_treatment_market(waste, delete_waste_product=False)
+        for waste in SecondaryProduct.objects.filter(name__in=[f"waste {name}" for name in PURCHASED], is_waste=True):
+            ProductExchange._cleanup_waste_treatment_market(waste)
         Component.objects.filter(product__productmodel__name__in=names).delete()
         ProductModel.objects.filter(name__in=names).delete()  # also properties, composition, DPP details, evaluations
         Material.objects.filter(name__in=MATERIALS).delete()

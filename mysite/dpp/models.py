@@ -688,6 +688,7 @@ class ProductionLine(models.Model):
         """
         Aggregate all processes in ProductionLine into a ManufacturingProcess.
         """
+        from . import lca  # Import here to avoid circular imports
         ## Collect process, product, and exchange info
         processes = self.bop.all().order_by('id')
 
@@ -728,12 +729,33 @@ class ProductionLine(models.Model):
             A[sup.id] = 0.0
             A.at[sup.functional_flow.id, sup.id] = -sup.amount
 
+        # Waste outputs that nothing produces go to their treatment market.
+        produced = {p.functional_flow_id for p in processes} | {sup.functional_flow_id for sup in suppliers}
+        treatment = {}  # market id: (waste product, waste input per unit of market)
+        for waste in {ex.product for ex in exchanges if ex.type == "waste" and ex.direction == "out"}:
+            if waste.id in produced:
+                continue  # Old style: a (stand-in) process that "supplies" the waste
+            market = lca._find_waste_treatment_market(waste)
+            if market is None:
+                continue  # Reported below as a product without origin
+            waste_in = market.prod_exchanges.get(product=waste, direction="in", type="waste").amount
+            treatment[market.id] = (waste, waste_in)
+            A[market.id] = 0.0
+            A.at[waste.id, market.id] = waste_in
+
         # Label axes for readability
         A.index.name = "product_id"
         A.columns.name = "process_id"
-        
+
         ## Solve system
-        assert len(A) == len(A.index), "Matrix must be square"
+        if A.shape[0] != A.shape[1]:
+            covered = produced | {waste.id for waste, _ in treatment.values()}
+            missing = [str(p) for p in products if p.id not in covered]
+            raise lca.DppDataError(
+                f"Cannot aggregate '{self}': supplier or waste treatment market "
+                f"for {', '.join(missing) or 'some products'}. "
+                f"Add a process that produces each of these, or a treatment market for waste."
+            )
         f = np.zeros(len(A))
         fu_loc = A.index.get_loc(self.final_product.id)
         f[fu_loc] = self.final_product.produced_by.amount  # Functional unit
@@ -763,7 +785,14 @@ class ProductionLine(models.Model):
                 direction='in' if value>=0 else 'out',
                 type=ex_type,
             )
-        
+        # Waste goes out of the aggregated process, like out of the line's processes.
+        # update_or_create: a consumable input above may have generated it already.
+        for market_id, (waste, waste_in) in treatment.items():
+            ProductExchange.objects.update_or_create(
+                process=aggregated, product=waste, direction="out",
+                defaults={"amount": s[market_id] * waste_in, "type": "waste"},
+            )
+
         aggregated.aggregate_biosphere(s.iloc[:len(processes)])
         
         return aggregated
@@ -892,6 +921,10 @@ class ProductExchange(Exchange):
             else:
                 self.type = 'waste'
         
+        previous = None
+        if self.pk:
+            previous = ProductExchange.objects.filter(pk=self.pk).first()
+
         with transaction.atomic():
             self.clean()
             super().save(*args, **kwargs)
@@ -905,9 +938,44 @@ class ProductExchange(Exchange):
                     waste = generated_waste.product
                     generated_waste.delete()
                     self._cleanup_waste_treatment_market(waste)
+            # A waste output that the user added goes to a treatment market,
+            # like a generated one. The user's product itself is never deleted.
+            if self.is_manual_waste():
+                self._ensure_treatment_market(self.product)
+            if previous and previous.is_manual_waste() and (
+                previous.product_id != self.product_id or not self.is_manual_waste()
+            ):
+                self._cleanup_waste_treatment_market(previous.product, delete_waste_product=False)
+
+    def is_manual_waste(self) -> bool:
+        """A waste output added by the user (not generated from a consumable)."""
+        return self.direction == "out" and self.type == "waste" and self.generated_from_id is None
 
     @staticmethod
-    def _cleanup_waste_treatment_market(waste):
+    def _ensure_treatment_market(waste) -> "BackgroundProcess":
+        """Get or create the market that takes `waste` as input: a BackgroundProcess
+        with the functional flow 'waste treatment service for <waste>'."""
+        name, unit = waste.model.name, waste.model.unit
+        service, _ = ProductModel.objects.get_or_create(
+            name=f"waste treatment service for {name}", unit=unit,
+        )
+        market, _ = BackgroundProcess.objects.get_or_create(
+            functional_flow=service,
+            defaults={"name": f"market for waste treatment: {name}"},
+        )
+        ProductExchange.objects.get_or_create(
+            process=market, product=waste, direction="in",
+            defaults={"amount": 1, "type": "waste"},
+        )
+        return market
+
+    @staticmethod
+    def _cleanup_waste_treatment_market(waste, delete_waste_product=True):
+        """Remove the treatment market of `waste` when no process outputs the waste
+        anymore. delete_waste_product: it is a generated 'waste X' product, which
+        is deleted too; then the market stays while anything else uses the waste.
+        A manually added waste is the user's product: it is never deleted, and its
+        market only serves waste outputs."""
         if ProductExchange.objects.filter(
             product=waste, direction="out", type="waste"
         ).exists():
@@ -919,7 +987,7 @@ class ProductExchange(Exchange):
         ).first()
         if not market:
             return
-        if ProductExchange.objects.filter(product=waste).exclude(
+        if delete_waste_product and ProductExchange.objects.filter(product=waste).exclude(
             process=market
         ).exists():
             return
@@ -927,7 +995,8 @@ class ProductExchange(Exchange):
         service_id = market.functional_flow_id
         market.delete()
         ProductModel.objects.filter(pk=service_id).delete()
-        SecondaryProduct.objects.filter(pk=waste.pk).delete()
+        if delete_waste_product:
+            SecondaryProduct.objects.filter(pk=waste.pk).delete()
 
     def _ensure_waste_treatment_market(self):
         consumable = self.product.model
@@ -940,14 +1009,7 @@ class ProductExchange(Exchange):
             waste.is_waste = True
             waste.save(update_fields=["is_waste"])
 
-        service, _ = ProductModel.objects.get_or_create(
-            name=f"waste treatment service for {waste.name}",
-            unit=waste.unit,
-        )
-        market, _ = BackgroundProcess.objects.get_or_create(
-            functional_flow=service,
-            defaults={"name": f"market for waste treatment: {waste.name}"},
-        )
+        self._ensure_treatment_market(waste)
         generated_waste = ProductExchange.objects.filter(
             generated_from=self
         ).select_related("product").first()
@@ -974,22 +1036,19 @@ class ProductExchange(Exchange):
                     "generated_from": self,
                 },
             )
-        ProductExchange.objects.get_or_create(
-            process=market,
-            product=waste,
-            direction="in",
-            defaults={"amount": 1, "type": "waste"},
-        )
 
     def delete(self, *args, **kwargs):
         generated_waste = ProductExchange.objects.filter(
             generated_from=self
         ).select_related("product").first()
         waste = generated_waste.product if generated_waste else None
+        manual_waste = self.product if self.is_manual_waste() else None
         with transaction.atomic():
             result = super().delete(*args, **kwargs)
             if waste:
                 self._cleanup_waste_treatment_market(waste)
+            if manual_waste:
+                self._cleanup_waste_treatment_market(manual_waste, delete_waste_product=False)
         return result
 
     def __str__(self):

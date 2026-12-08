@@ -20,7 +20,7 @@ from sentier_brightway import import_db
 
 from .models import (
     UNIT_CHOICES, CONVERSIONS,
-    BackgroundProcess, ProductModel, SecondaryProduct, ProductExchange, EnvExchange, Emission,
+    BackgroundProcess, ProductModel, ProductExchange, EnvExchange,
     SustainabilityEvaluation, SustainabilityScore,
     IndicatorSet, ImpactIndicator, ImpactCategory,
 )
@@ -741,16 +741,21 @@ def create_background_processes(act_data: dict):
 
 
 def _assign_waste_treatment_markets(processes):
+    """Link each waste treatment market that is not linked yet to a matching
+    treatment activity in background.
+    Markets where the user specified a database and code are not changed."""
     waste_markets = []
     for process in processes:
         if not isinstance(process, BackgroundProcess):
             continue
+        if process.database and process.db_code:
+            continue  # Already linked
+        # A background process with a waste input is a treatment market. The waste
+        # may be generated ('waste X') or any product that the user added as waste.
         waste_input = process.prod_exchanges.filter(
             direction="in", type="waste"
         ).select_related("product").first()
-        if waste_input and SecondaryProduct.objects.filter(
-            pk=waste_input.product_id, is_waste=True
-        ).exists():
+        if waste_input:
             waste_markets.append((process, waste_input.product))
 
     if not waste_markets:

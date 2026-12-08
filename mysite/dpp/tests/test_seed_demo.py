@@ -12,7 +12,8 @@ from django.urls import reverse
 
 from dpp.management.commands.seed_demo import LINE_NAME, MANUFACTURER
 from dpp.models import (
-    Company, ManufacturingProcess, Metadata, Process, ProductBatch, ProductionLine, Publisher,
+    BackgroundProcess, Company, ManufacturingProcess, Metadata, Process,
+    ProductBatch, ProductModel, ProductionLine, Publisher,
 )
 from dss.models import McdaSession
 
@@ -53,6 +54,19 @@ class SeedDemoTests(TestCase):
         seed("--remove")
         self.assertFalse(ProductionLine.objects.filter(name=LINE_NAME).exists())
         self.assertFalse(Company.objects.filter(name=MANUFACTURER).exists())
+        # No waste treatment markets left behind (scrap, consumables' waste)
+        self.assertFalse(BackgroundProcess.objects.filter(name__startswith="market for waste treatment").exists())
+
+    def test_scrap_goes_to_a_waste_treatment_market(self):
+        """The manually added scrap is treated like generated waste: no stand-in
+        process 'supplies' it; a treatment market takes it as input."""
+        seed("--no-dss")
+        scrap = ProductModel.objects.get(name="Aluminium scrap")
+        self.assertFalse(BackgroundProcess.objects.filter(functional_flow=scrap).exists())
+        self.assertTrue(BackgroundProcess.objects.filter(
+            name="market for waste treatment: Aluminium scrap",
+            prod_exchanges__product=scrap, prod_exchanges__direction="in",
+        ).exists())
 
     def test_flowchart_shows_only_this_lines_processes(self):
         """After publishing step 2 an aggregated copy of the line exists;
