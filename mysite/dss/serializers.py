@@ -211,17 +211,47 @@ class WeldStationSerializer(serializers.ModelSerializer):
     )
     nOperators = serializers.IntegerField(min_value=0, default=3, source="n_operators")
     maintenanceCosts = serializers.FloatField(min_value=0, source="maintenance_costs")
-    recyclability = serializers.CharField(max_length=10)
     capex = serializers.IntegerField(min_value=1, required=False, allow_null=True)
-    manufacturer = CompanySerializer(required=False, allow_null=True)
+    operator = CompanySerializer(required=False, allow_null=True)
     productivity = serializers.ListField(child=KpiSerializer(), required=False, default=list)
 
     class Meta:
         model = WeldStation
         fields = [
             "id", "maxPowerkW", "laserEfficiency", "weldingStationPowerkW",
-            "nOperators", "maintenanceCosts", "recyclability", "capex",
-            "manufacturer", "productivity",
+            "nOperators", "maintenanceCosts", "capex",
+            "operator", "productivity",
+        ]
+
+    def create(self, validated_data):
+        operator = validated_data.pop("operator", None)
+        if operator:
+            validated_data["operator"] = Company.objects.create(
+                name=operator["name"],
+                address=operator.get("address", ""),
+                country=operator["country"],
+                contact_email=operator.get("contact_email", ""),
+                website=operator.get("website", ""),
+                vat_number=operator.get("vat_number", ""),
+            )
+        return super().create(validated_data)
+
+class WeldingSetupSerializer(serializers.ModelSerializer):
+    """Combines a saved experiment and a saved weld station by ID,
+    with the operation data of this combination.
+    productivity completes or overrules (by name) the station's productivity."""
+    cycleTime = serializers.FloatField(min_value=0.1, source="cycle_time")
+    scrapRate = serializers.FloatField(min_value=0, max_value=0.99, source="scrap_rate")
+    recyclability = serializers.CharField(max_length=6)
+    productivity = serializers.ListField(child=KpiSerializer(), required=False, default=list)
+    preprocesses = serializers.ListField(child=PrePostProcessSerializer(), required=False, default=list)
+    postprocesses = serializers.ListField(child=PrePostProcessSerializer(), required=False, default=list)
+
+    class Meta:
+        model = WeldingSetup
+        fields = [
+            "id", "experiment", "station", "cycleTime", "scrapRate",
+            "recyclability", "productivity", "preprocesses", "postprocesses",
         ]
 
     def validate_recyclability(self, value):
@@ -241,36 +271,6 @@ class WeldStationSerializer(serializers.ModelSerializer):
         raise ValidationError(
             "Value must be 'high', 'medium', 'low', or a number."
         )
-
-    def create(self, validated_data):
-        manufacturer = validated_data.pop("manufacturer", None)
-        if manufacturer:
-            validated_data["manufacturer"] = Company.objects.create(
-                name=manufacturer["name"],
-                address=manufacturer.get("address", ""),
-                country=manufacturer["country"],
-                contact_email=manufacturer.get("contact_email", ""),
-                website=manufacturer.get("website", ""),
-                vat_number=manufacturer.get("vat_number", ""),
-            )
-        return super().create(validated_data)
-
-class WeldingSetupSerializer(serializers.ModelSerializer):
-    """Combines a saved experiment and a saved weld station by ID,
-    with the operation data of this combination.
-    productivity completes or overrules (by name) the station's productivity."""
-    cycleTime = serializers.FloatField(min_value=0.1, source="cycle_time")
-    scrapRate = serializers.FloatField(min_value=0, max_value=0.99, source="scrap_rate")
-    productivity = serializers.ListField(child=KpiSerializer(), required=False, default=list)
-    preprocesses = serializers.ListField(child=PrePostListSerializer(), required=False, default=list)
-    postprocesses = serializers.ListField(child=PrePostListSerializer(), required=False, default=list)
-
-    class Meta:
-        model = WeldingSetup
-        fields = [
-            "id", "experiment", "station", "cycleTime", "scrapRate",
-            "productivity", "preprocesses", "postprocesses",
-        ]
 
     def validate(self, data):
         try:

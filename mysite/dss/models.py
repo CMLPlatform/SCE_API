@@ -27,10 +27,10 @@ def _as_uncertain(value) -> UncertainValue:
 class Experiment(models.Model):
     """A laser welding trial: weld parameters and resulting quality."""
     experiment_id  = models.IntegerField(help_text="User-defined experiment number", unique=True, primary_key=True)
-    weld_length    = models.FloatField(validators=POSITIVE)
-    weld_speed     = models.FloatField(validators=POSITIVE)
+    weld_length    = models.FloatField("Weld length (mm)", validators=POSITIVE)
+    weld_speed     = models.FloatField("Weld speed (mm/s)", validators=POSITIVE)
     country        = CountryField()
-    laser_power_kw = models.FloatField(validators=POSITIVE)
+    laser_power_kw = models.FloatField("Laser power (kW)", validators=POSITIVE)
     consumables    = models.JSONField(default=list, blank=True)  # [{name, flow_rate, unit, transport_mode, transport_km}]
     materials      = models.JSONField(default=list, blank=True)  # [{name, weight, transport_mode, transport_km}]
     quality_parameters = models.JSONField(default=list, blank=True)  # [{name, value, target}]
@@ -48,25 +48,24 @@ class Experiment(models.Model):
 
 class WeldStation(models.Model):
     """A welding station: hardware, operation and economic parameters."""
-    max_power_kw      = models.FloatField(verbose_name="Maximum laser power (kW)", validators=POSITIVE)
+    max_power_kw      = models.FloatField("Maximum laser power (kW)", validators=POSITIVE)
     laser_efficiency  = models.IntegerField(
         verbose_name="Laser efficiency (%)", help_text="Conversion efficiency (energy input to laser output)",
         default=34, validators=[MinValueValidator(0), MaxValueValidator(100)],
     )
-    welding_station_power_kw = models.FloatField(validators=POSITIVE)
-    n_operators = models.IntegerField(default=3, validators=POSITIVE)
-    maintenance_costs = models.FloatField(validators=POSITIVE)
-    recyclability = models.CharField(max_length=10)  # "low"/"medium"/"high" or a fraction
-    capex = models.IntegerField(null=True, blank=True, validators=[MinValueValidator(1)])
-    manufacturer = models.ForeignKey(
+    welding_station_power_kw = models.FloatField("Welding station power (kW)", validators=POSITIVE, help_text="Average operational power consumption, excluding the laser.")
+    n_operators = models.IntegerField(default=3, validators=POSITIVE, help_text="Number of operators needed during operation.")
+    maintenance_costs = models.FloatField(validators=POSITIVE, help_text="(€/year)")
+    capex = models.IntegerField("CAPEX", null=True, blank=True, validators=[MinValueValidator(1)], help_text="Investment and installation costs")
+    operator = models.ForeignKey(
         "dpp.Company", null=True, blank=True, on_delete=models.PROTECT, related_name="weld_stations"
     )
     productivity = models.JSONField(default=list, blank=True)  # [{name, value, target}]
 
     KPI_FIELDS = (
         "max_power_kw", "laser_efficiency", "welding_station_power_kw",
-        "n_operators", "maintenance_costs", "recyclability", "capex",
-        "manufacturer", "productivity",
+        "n_operators", "maintenance_costs", "capex",
+        "operator", "productivity",
     )
 
     def __str__(self):
@@ -88,10 +87,11 @@ def validate_setup_power(experiment: Experiment, station: WeldStation):
 class WeldingSetup(models.Model):
     """Combination of one experiment and one weld station."""
     experiment = models.ForeignKey(Experiment, on_delete=models.CASCADE, related_name="setups")
-    station    = models.ForeignKey(WeldStation, on_delete=models.CASCADE, related_name="setups")
+    station    = models.ForeignKey(WeldStation, on_delete=models.CASCADE, verbose_name="Welding station", related_name="setups")
     created_at = models.DateTimeField(auto_now_add=True)
     cycle_time = models.FloatField(validators=[MinValueValidator(0.1)])
-    scrap_rate = models.FloatField(validators=[MinValueValidator(0), MaxValueValidator(0.99)])
+    scrap_rate = models.FloatField(validators=[MinValueValidator(0), MaxValueValidator(0.99)], help_text="Fraction (0-1) of failed welds.")
+    recyclability = models.CharField(max_length=6, help_text='Recyclability of the welded product. "low"/"medium"/"high" or a fraction.')  #FIXME: convert to ChoicesField with QUAL_INDICATORS
     productivity  = models.JSONField(default=list, blank=True)  # [{name, value, target}]
     preprocesses  = models.JSONField(default=list, blank=True, encoder=UncertainValueEncoder)  # [{name, time}]
     postprocesses = models.JSONField(default=list, blank=True, encoder=UncertainValueEncoder)  # [{name, time}]
@@ -116,6 +116,7 @@ class WeldingSetup(models.Model):
         data.update({
             "cycle_time": self.cycle_time,
             "scrap_rate": self.scrap_rate,
+            "recyclability": self.recyclability,
             "productivity": self.merged_productivity(),
         })
         for field in ("preprocesses", "postprocesses"):

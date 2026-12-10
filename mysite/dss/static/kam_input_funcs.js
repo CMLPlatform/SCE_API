@@ -218,12 +218,11 @@ function buildExperiment(panel) {
 
 function buildStation(panel) {
   // laserEfficiency and nOperators are left out: the API defaults apply
-  const { gf, gi, gl } = panelReaders(panel);
+  const { g, gf, gi } = panelReaders(panel);
   return {
     maxPowerkW:            gf('maxPower'),
     weldingStationPowerkW: gf('stationPower'),
     maintenanceCosts:      gf('maintenanceCosts'),
-    recyclability:         g('recyclability'),
     productivity: [
       { name: 'Process automation level', value: g('automation'), target: 'max' },
       { name: 'Operator specialisation level', value: g('specialisation'), target: 'min' },
@@ -236,12 +235,13 @@ function buildStation(panel) {
 
 // Operation data of the experiment + station combination
 function buildSetup(panel, experimentId, stationId) {
-  const { gf } = panelReaders(panel);
+  const { g, gf } = panelReaders(panel);
   return {
-    experiment: experimentId,
-    station:    stationId,
-    cycleTime:  gf('cycleTime'),
-    scrapRate:  gf('scrapRate'),
+    experiment:    experimentId,
+    station:       stationId,
+    cycleTime:     gf('cycleTime'),
+    scrapRate:     gf('scrapRate'),
+    recyclability: g('recyclability'),
   };
 }
 

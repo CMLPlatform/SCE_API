@@ -46,7 +46,7 @@ def add_input(
 @transaction.atomic
 def build_supply_chain(exp: dict, created_by: User | None = None) -> int:
     """Convert welding setup data to a production line.
-    The manufacturer is a Company instance, or None for an unknown company.
+    The operator is a Company instance, or None for an unknown company.
     """
     if created_by is None or not created_by.is_authenticated:
         raise PermissionDenied(
@@ -55,11 +55,11 @@ def build_supply_chain(exp: dict, created_by: User | None = None) -> int:
     if exp["weld_speed"] <= 0:
         raise ValueError("weld_speed must be greater than zero.")
 
-    manufacturer = exp.get("manufacturer") or get_unknown_company()
+    operator = exp.get("operator") or get_unknown_company()
     facility = Facility.objects.create(
-        operator=manufacturer,
+        operator=operator,
         country=exp["country"],
-        address=manufacturer.address,
+        address=operator.address,
     )
 
     # Create the output product

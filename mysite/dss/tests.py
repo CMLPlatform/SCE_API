@@ -158,7 +158,7 @@ TEST_STATION = {
     "productivity": [
         {"name": "efficiency", "value": "high", "target": "max"},
     ],
-    "manufacturer": {
+    "operator": {
         "name": "Example Manufacturer GmbH",
         "country": "DE",
         "address": "Industrieweg 1",
@@ -179,7 +179,7 @@ def create_station(**overrides) -> WeldStation:
     return serializer.save()
 
 # Operation data of a welding setup (API payload)
-TEST_SETUP = {"cycleTime": 250, "scrapRate": 0.1}
+TEST_SETUP = {"cycleTime": 250, "scrapRate": 0.1, "recyclability": "high"}
 
 def setup_payload(experiment, station, **overrides) -> dict:
     return {"experiment": experiment.pk, "station": station.pk,
@@ -321,14 +321,13 @@ class TestSerializers(TestCase):
         self.assertEqual(serializer.data["weldLength"], 600)
 
     def test_weld_station_serializer_uses_snake_case(self):
-        station = create_station(recyclability=0.8)
+        station = create_station()
         station.refresh_from_db()
 
         self.assertEqual(station.max_power_kw, 8)
         self.assertEqual(station.laser_efficiency, 34)  # default
         self.assertEqual(station.n_operators, 3)  # default
-        self.assertEqual(station.recyclability, "0.8")
-        self.assertEqual(station.manufacturer.name, "Example Manufacturer GmbH")
+        self.assertEqual(station.operator.name, "Example Manufacturer GmbH")
 
     def test_setup_serializer_stores_operation_data(self):
         serializer = WeldingSetupSerializer(data=setup_payload(
@@ -347,9 +346,9 @@ class TestSerializers(TestCase):
             setup.as_kpi_input()["preprocesses"][0]["time"], UncertainValue(10, 30)
         )
 
-    def test_weld_station_without_manufacturer(self):
-        station = create_station(manufacturer=None)
-        self.assertIsNone(station.manufacturer)
+    def test_weld_station_without_operator(self):
+        station = create_station(operator=None)
+        self.assertIsNone(station.operator)
 
     def test_setup_requires_station_power_above_laser_power(self):
         experiment = create_experiment(laserPowerkW=5)
@@ -378,7 +377,7 @@ class TestSerializers(TestCase):
         self.assertEqual(data["welding_station_power_kw"], 1)
         self.assertEqual(data["cycle_time"], 250)
         self.assertEqual(data["scrap_rate"], 0.2)
-        self.assertEqual(data["manufacturer"].name, "Example Manufacturer GmbH")
+        self.assertEqual(data["operator"].name, "Example Manufacturer GmbH")
         self.assertEqual(data["preprocesses"], [])
 
     def test_setup_productivity_merges_with_station_productivity(self):
@@ -575,8 +574,8 @@ class TestBuildSupplyChain(TestCase):
         with self.assertRaises(PermissionDenied):
             build_supply_chain(self.validated_data())
 
-    def test_unknown_manufacturer_is_used_when_missing(self):
-        chain_id = build_supply_chain(self.validated_data({"manufacturer": None}), self.user)
+    def test_unknown_operator_is_used_when_missing(self):
+        chain_id = build_supply_chain(self.validated_data({"operator": None}), self.user)
         line = ProductionLine.objects.get(pk=chain_id)
         self.assertEqual(line.facility.operator.name, "Unknown company")
 
@@ -640,8 +639,9 @@ class TestWeldingSetupEndpoints(APITestCase):
         experiment = create_experiment()
         pairs = [
             setup_payload(experiment, create_station()),
-            setup_payload(create_experiment(experimentId=403), create_station(),
-                          scrapRate=0.2),
+            setup_payload(
+                create_experiment(experimentId=403), create_station(), scrapRate=0.2
+            ),
         ]
 
         response = self.client.post(reverse("kam-init"), pairs, format="json")

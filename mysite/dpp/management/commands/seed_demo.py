@@ -297,6 +297,7 @@ def create_dss_sessions() -> dict:
         setup = WeldingSetup(
             experiment=experiments[item["experiment"]], station=stations[item["station"] - 1],
             cycle_time=item["cycleTime"], scrap_rate=item["scrapRate"],
+            recyclability=item["recyclability"],
         )
         setup.clean()  # station power must exceed laser power
         kam_data.append(setup.as_kpi_input())

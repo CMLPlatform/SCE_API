@@ -418,6 +418,16 @@ class OpenApiView(APIView):
     permission_classes = [AllowAny]
     throttle_classes = [AnonRateThrottle]
 
+@extend_schema(tags=["Decision support"])
+class ExperimentCreateView(OpenApiView, generics.CreateAPIView):
+    """Stores an experiment, returns it including its ID."""
+    serializer_class = ExperimentSerializer
+
+@extend_schema(tags=["Decision support"])
+class WeldStationCreateView(OpenApiView, generics.CreateAPIView):
+    """Stores a weld station, returns it including its ID."""
+    serializer_class = WeldStationSerializer
+
 @extend_schema(tags=["Decision support"], request=ExperimentSerializer, responses={200: OpenApiTypes.OBJECT})
 class ExperimentKpiView(OpenApiView):
     """Receives an experiment, returns a KPI set."""
@@ -429,20 +439,10 @@ class ExperimentKpiView(OpenApiView):
         kpi_dict = calculate_experiment_kpis(data, "pd")
         return Response(kpi_dict, status=status.HTTP_200_OK)
 
-@extend_schema(tags=["Decision support"])
-class ExperimentCreateView(OpenApiView, generics.CreateAPIView):
-    """Stores an experiment, returns it including its ID."""
-    serializer_class = ExperimentSerializer
-
-@extend_schema(tags=["Decision support"])
-class WeldStationCreateView(OpenApiView, generics.CreateAPIView):
-    """Stores a weld station, returns it including its ID."""
-    serializer_class = WeldStationSerializer
-
 @extend_schema(tags=["Decision support"], request=WeldingSetupSerializer,
                responses={201: OpenApiTypes.OBJECT})
 class WeldingSetupKpiView(OpenApiView):
-    """Receives an experiment ID and a weld station ID.
+    """Receives an experiment ID, weld station ID, and setup parameters.
     Stores the combination, returns its KPI set and supply chain ID."""
     permission_classes = [IsAuthenticated]
 

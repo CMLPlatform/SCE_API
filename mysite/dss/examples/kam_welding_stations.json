@@ -3,7 +3,6 @@
     "maxPowerkW": 6.0,
     "weldingStationPowerkW": 14.0,
     "maintenanceCosts": 18000,
-    "recyclability": "high",
     "productivity": [
       {"name": "Process automation level", "value": "high", "target": "max"},
       {"name": "Operator specialisation level", "value": "medium", "target": "min"},
@@ -16,7 +15,6 @@
     "maxPowerkW": 6.0,
     "weldingStationPowerkW": 12.0,
     "maintenanceCosts": 15000,
-    "recyclability": "high",
     "productivity": [
       {"name": "Process automation level", "value": "high", "target": "max"},
       {"name": "Operator specialisation level", "value": "high", "target": "min"},
@@ -29,7 +27,6 @@
     "maxPowerkW": 5.5,
     "weldingStationPowerkW": 12.0,
     "maintenanceCosts": 12000,
-    "recyclability": "medium",
     "productivity": [
       {"name": "Process automation level", "value": "medium", "target": "max"},
       {"name": "Operator specialisation level", "value": "medium", "target": "min"},

@@ -5,7 +5,6 @@
     "weldingStationPowerkW": 8.5,
     "nOperators": 3,
     "maintenanceCosts": 26.4,
-    "recyclability": "high",
     "capex": 1036000,
     "manufacturer": {
       "name": "Example Manufacturer GmbH",
@@ -34,7 +33,6 @@
     "weldingStationPowerkW": 6,
     "nOperators": 2,
     "maintenanceCosts": 30,
-    "recyclability": "0.8",
     "productivity": [
       {
         "name": "Process automation level",
