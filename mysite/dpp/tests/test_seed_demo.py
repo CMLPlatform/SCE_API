@@ -130,7 +130,7 @@ class ExampleRequestTests(TestCase):
         self.assertGreater(response.json()["Process carbon footprint"], 0)
         response = self.post("/dss/experiments/", "pd_experiments.json")
         self.assertEqual(response.status_code, 302, response.content)
-        self.assertIn("/step/0/", response["Location"])
+        self.assertIn("/step/1/", response["Location"])
 
     def test_key_account_manager_examples(self):
         for experiment in json.loads((EXAMPLES / "kam_experiments.json").read_text()):
@@ -161,7 +161,7 @@ class ExampleRequestTests(TestCase):
         links = create_dss_sessions()
         self.assertEqual(set(links), {"process developer", "key account manager"})
         for link in links.values():
-            self.assertIn("/step/0/", link)
+            self.assertIn("/step/1/", link)
         self.assertEqual(McdaSession.objects.count(), 2)
 
 

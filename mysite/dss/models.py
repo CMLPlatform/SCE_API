@@ -1,5 +1,6 @@
 import uuid
 
+from django.conf import settings
 from django.db import models
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator, MaxValueValidator
@@ -34,10 +35,14 @@ class Experiment(models.Model):
     consumables    = models.JSONField(default=list, blank=True)  # [{name, flow_rate, unit, transport_mode, transport_km}]
     materials      = models.JSONField(default=list, blank=True)  # [{name, weight, transport_mode, transport_km}]
     quality_parameters = models.JSONField(default=list, blank=True)  # [{name, value, target}]
+    recommended    = models.BooleanField(default=False, help_text="Recommended by a process developer for use by key account managers.")
+
+    NON_KPI_FIELDS = ("recommended",)
 
     @property
     def field_names(self):
-        return [ f.name for f in self._meta.fields if f.name != "id"]
+        return [f.name for f in self._meta.fields
+                if f.name != "id" and f.name not in self.NON_KPI_FIELDS]
 
     def __str__(self):
         return f"Experiment #{self.experiment_id}"
@@ -45,9 +50,18 @@ class Experiment(models.Model):
     def as_kpi_input(self) -> dict:
         return {field: getattr(self, field) for field in self.field_names}
 
+    @property
+    def group_key(self) -> tuple:
+        """Experiments with the same key are comparable: same weld length
+        and the same materials (weights ignored)."""
+        names = sorted(str(m.get("name", "")) for m in self.materials)
+        return (self.weld_length, tuple(names))
+
 
 class WeldStation(models.Model):
     """A welding station: hardware, operation and economic parameters."""
+    name              = models.CharField(max_length=100, blank=True)
+    country           = CountryField(blank=True, help_text="Location of the station. Sets wages and electricity data for KPI calculations.")
     max_power_kw      = models.FloatField("Maximum laser power (kW)", validators=POSITIVE)
     laser_efficiency  = models.IntegerField(
         verbose_name="Laser efficiency (%)", help_text="Conversion efficiency (energy input to laser output)",
@@ -69,7 +83,7 @@ class WeldStation(models.Model):
     )
 
     def __str__(self):
-        return f"Weld station #{self.pk}"
+        return self.name or f"Weld station #{self.pk}"
 
     def as_kpi_input(self) -> dict:
         return {field: getattr(self, field) for field in self.KPI_FIELDS}
@@ -100,7 +114,8 @@ class WeldingSetup(models.Model):
         return f"{self.experiment} on {self.station}"
 
     def clean(self):
-        validate_setup_power(self.experiment, self.station)
+        if self.experiment_id and self.station_id:  # else: a field error is reported
+            validate_setup_power(self.experiment, self.station)
 
     def merged_productivity(self) -> list[dict]:
         """Productivity KPIs of the station, completed or overruled
@@ -119,6 +134,8 @@ class WeldingSetup(models.Model):
             "recyclability": self.recyclability,
             "productivity": self.merged_productivity(),
         })
+        if self.station.country:  # The station location overrules the experiment's
+            data["country"] = self.station.country
         for field in ("preprocesses", "postprocesses"):
             data[field] = [
                 {**step, "time": _as_uncertain(step["time"])}
@@ -169,8 +186,10 @@ def validate_number_or_range(value):
 class McdaSession(models.Model):
     """Ties the whole flow together. Tracks where the user is in the decision tree."""
     class Status(models.TextChoices):
-        PENDING     = "pending"      # request received, forms not started
-        IN_PROGRESS = "in_progress"  # user is in the form wizard
+        DRAFT       = "draft"        # alternatives and criteria being selected
+        CALCULATING = "calculating"  # background KPI/LCA calculation running
+        CALCULATED  = "calculated"   # decision matrix complete
+        FAILED      = "failed"       # background calculation failed
         COMPLETE    = "complete"     # mcda() has run
 
     class Scenario(models.TextChoices):
@@ -198,9 +217,12 @@ class McdaSession(models.Model):
 
     # Random ID used in links, so sessions cannot be found by counting
     token       = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
-    status      = models.CharField(max_length=11, choices=Status, default=Status.PENDING)
+    status      = models.CharField(max_length=11, choices=Status, default=Status.DRAFT)
     created_at  = models.DateTimeField(auto_now_add=True)
     user_type   = models.CharField(max_length=3, choices={"pd": "Process developer", "kam": "Key account manager"}, null=True)
+    user        = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, null=True, blank=True, related_name="mcda_sessions")
+    progress    = models.JSONField(default=dict, blank=True)  # {done, total, message, updated}
+    error_message = models.TextField(blank=True)
 
     # Form 1 - always present
     scenario    = models.CharField(max_length=15, choices=Scenario, null=True)
@@ -244,6 +266,15 @@ class McdaSession(models.Model):
         #TODO: if self.user_type == self.UserType.KAM:
         # Add more groups and criteria
     
+    def has_uncertain_values(self) -> bool:
+        """Whether a used criterion has a range [min, max] for some alternative."""
+        names = set(self.criteria.values_list("name", flat=True))
+        return any(
+            isinstance(value, (list, tuple)) and value[0] != value[1]
+            for alt in self.alternatives.all()
+            for name, value in alt.values.items() if name in names
+        )
+
     def build_config(self) -> McdaConfig:
         criteria = list(self.criteria)
         criterion_names = [c.name for c in criteria]
@@ -259,8 +290,9 @@ class McdaSession(models.Model):
             for alt in self.alternatives.all()
         }
         groups = {
-            group.name: [c.name for c in group.criteria.all()]
+            group.name: names
             for group in self.groups.all()
+            if (names := [c.name for c in group.criteria.filter(used=True)])
         }
 
         constraints = WeightConstraints(
@@ -300,8 +332,15 @@ class DecisionMatrix(models.Model):
     """One row with performance values per alternative."""
     session = models.ForeignKey(McdaSession, on_delete=models.CASCADE,
                                 related_name="alternatives")
-    name = models.CharField(max_length=40)
-    values = models.JSONField()  # {"price": 100, "quality": 0.8}
+    name = models.CharField(max_length=100)
+    values = models.JSONField(default=dict)  # {"price": 100, "quality": 0.8}
+    kpis = models.JSONField(default=dict, blank=True)  # All calculated KPIs, before criteria selection
+    experiment = models.ForeignKey(Experiment, null=True, blank=True, on_delete=models.SET_NULL, related_name="alternatives")
+    setup = models.ForeignKey(WeldingSetup, null=True, blank=True, on_delete=models.SET_NULL, related_name="alternatives")
+    production_line = models.ForeignKey("dpp.ProductionLine", null=True, blank=True, on_delete=models.SET_NULL, related_name="dss_alternatives")
+
+    def __str__(self):
+        return self.name
 
     class Meta:
         unique_together = ['session', 'name']
@@ -309,7 +348,7 @@ class DecisionMatrix(models.Model):
 class CritGroup(models.Model):
     session   = models.ForeignKey(McdaSession, on_delete=models.CASCADE,
                                   related_name="groups")
-    name      = models.CharField(max_length=40)
+    name      = models.CharField(max_length=100)
     weight    = models.CharField(max_length=10, null=True, validators=[validate_number_or_range])  # filled in during form wizard
 
     def __str__(self):
@@ -321,8 +360,18 @@ class Criterion(models.Model):
     """
     session  = models.ForeignKey(McdaSession, on_delete=models.CASCADE,
                                  related_name="all_criteria")
+    class Source(models.TextChoices):
+        KPI    = "kpi", "Calculated KPI"
+        LCA    = "lca", "Life cycle assessment"
+        DPP    = "dpp", "Digital product passport"
+        MANUAL = "manual", "Manual entry"
+
     used = models.BooleanField(default=True)
-    name      = models.CharField(max_length=40) # e.g. "price"
+    name      = models.CharField(max_length=100) # e.g. "price"
+    key       = models.CharField(max_length=200, blank=True, help_text="Catalogue id")
+    source    = models.CharField(max_length=6, choices=Source, default=Source.KPI)
+    mandatory = models.BooleanField(default=False, help_text="A missing value must be entered by the user")
+    unit      = models.CharField(max_length=30, blank=True)
     group     = models.ForeignKey(CritGroup, on_delete=models.SET_NULL, blank=True, null=True, related_name="criteria")
     direction = models.CharField(max_length=10, blank=True, validators=[validate_direction], help_text="Enter 'min', 'max' or a target value")
     weight    = models.CharField(max_length=10, blank=True, validators=[validate_number_or_range]) # filled in during form wizard
@@ -356,3 +405,47 @@ class Results(models.Model):
 
     def __str__(self):
         return f"Results for {self.title}"
+
+
+class DppDefaults(models.Model):
+    """Per-user default metadata to prefill a dpp.Publisher."""
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="dpp_defaults")
+    issuer = models.ForeignKey("dpp.Organization", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    reo = models.ForeignKey("dpp.Company", null=True, blank=True, on_delete=models.SET_NULL, related_name="+", verbose_name="Responsible economic operator")
+    gtin = models.CharField(max_length=13, blank=True, verbose_name="GTIN")
+    version = models.CharField(max_length=10, default="1.0")
+    language = models.CharField(max_length=20, default="EN")
+    access_link_base = models.URLField(max_length=200, blank=True)
+    access_policy = models.URLField(max_length=200, blank=True)
+    access_log_enabled = models.BooleanField(default=True)
+    verification_type = models.SmallIntegerField(default=0)
+    credential_format = models.CharField(max_length=50, blank=True)
+    storage_location = models.SmallIntegerField(default=0)
+    audit_trail_mechanism = models.SmallIntegerField(default=0)
+    update_interval = models.CharField(max_length=2, default="-")
+
+    # Fields shared with dpp.Publisher, copied in both directions
+    PUBLISHER_FIELDS = (
+        "issuer", "reo", "gtin", "version", "language", "access_link_base",
+        "access_policy", "access_log_enabled", "verification_type",
+        "credential_format", "storage_location", "audit_trail_mechanism",
+        "update_interval",
+    )
+
+    class Meta:
+        verbose_name_plural = "DPP defaults"
+
+    def __str__(self):
+        return f"DPP defaults of {self.user}"
+
+    def as_initial(self) -> dict:
+        """Values to prefill a Publisher form (empty values left out)."""
+        return {
+            f: getattr(self, f) for f in self.PUBLISHER_FIELDS
+            if getattr(self, f) not in (None, "")
+        }
+
+    def update_from(self, publisher) -> None:
+        for f in self.PUBLISHER_FIELDS:
+            setattr(self, f, getattr(publisher, f))
+        self.save()

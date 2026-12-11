@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Decision support{% endblock %}
+
+{% block content %}
+<div style="max-width: 880px">
+  <div class="page-header">
+    <div>
+      <p class="text-secondary small text-uppercase fw-medium mb-1">Decision support</p>
+      <h1 class="page-title">Welcome, {{ user.get_full_name|default:user.username }}</h1>
+      <p class="page-subtitle">Compare laser welding alternatives on costs, environmental impact and quality.</p>
+    </div>
+  </div>
+
+  <div class="card mb-4">
+    <div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-3">
+      <div>
+        <div class="text-secondary small">You work as</div>
+        <div class="fs-5 fw-medium">{{ role_name }}</div>
+        <div class="text-secondary small">
+          {% if role == "pd" %}Compare welding experiments and recommend the best for production.
+          {% else %}Compare welding setups (experiment and station) and create digital product passports.{% endif %}
+        </div>
+      </div>
+      <form method="post" class="d-flex gap-2">
+        {% csrf_token %}
+        <button type="submit" name="action" value="switch" class="btn btn-outline-secondary">
+          <i class="bi bi-arrow-left-right" aria-hidden="true"></i>Switch to {{ other_role_name|lower }}
+        </button>
+        <button type="submit" name="action" value="start" class="btn btn-primary">
+          Start: step 1<i class="bi bi-arrow-right" aria-hidden="true"></i>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  {% if sessions %}
+  {% include "partials/section_header.html" with title="Your recent decisions" hint="Continue where you left off." %}
+  <div class="table-card mb-4">
+    <table class="table table-sce align-middle">
+      <thead><tr><th scope="col">Started</th><th scope="col">Role</th><th scope="col">Alternatives</th><th scope="col">Status</th><th scope="col" class="text-end">Actions</th></tr></thead>
+      <tbody>
+        {% for s in sessions %}
+        <tr>
+          <td>{{ s.created_at|date:"j M Y, H:i" }}</td>
+          <td>{{ s.get_user_type_display }}</td>
+          <td>{{ s.alternatives.count }}</td>
+          <td>{{ s.get_status_display }}</td>
+          <td class="text-end text-nowrap">
+            {% if s.status == "complete" %}
+            <a class="btn btn-sm btn-outline-primary" href="{% url 'results' token=s.token %}">Results</a>
+            {% elif s.status == "calculated" %}
+            <a class="btn btn-sm btn-outline-primary" href="{% url 'dss_ui:matrix' token=s.token %}">Matrix</a>
+            {% elif s.status == "draft" %}
+            <a class="btn btn-sm btn-outline-primary" href="{% url 'dss_ui:criteria' token=s.token %}">Continue</a>
+            {% else %}
+            <a class="btn btn-sm btn-outline-primary" href="{% url 'dss_ui:calculate' token=s.token %}">Calculation</a>
+            {% endif %}
+            <form method="post" class="d-inline" onsubmit="return confirm('Delete this decision and its supply chain models?')">
+              {% csrf_token %}
+              <input type="hidden" name="token" value="{{ s.token }}">
+              <button type="submit" name="action" value="delete" class="btn btn-sm btn-outline-danger" aria-label="Delete"><i class="bi bi-trash" aria-hidden="true"></i></button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -42,7 +42,7 @@ from .serializers import (
     WeldingSetupSerializer,
     WeldStationSerializer,
 )
-from .views import lookup, calculate_experiment_kpis, calculate_kpis
+from .kpi_calc import lookup, calculate_experiment_kpis, calculate_kpis
 from mysite.utils import UncertainValue
 
 logger = logging.getLogger(__name__)
@@ -73,7 +73,7 @@ def material_data_df():
 @pytest.fixture(autouse=True)
 def patched_material_data(material_data_df):
     """Auto-applied so every test sees a controlled material_data table."""
-    with patch("dss.views.material_data", material_data_df):
+    with patch("dss.kpi_calc.material_data", material_data_df):
         yield material_data_df
 
 @pytest.fixture
@@ -90,7 +90,7 @@ def country_data_df():
 @pytest.fixture(autouse=True)
 def patched_country_data(country_data_df):
     """Auto-applied so every test sees a controlled country_data table."""
-    with patch("dss.views.country_data", country_data_df):
+    with patch("dss.kpi_calc.country_data", country_data_df):
         yield country_data_df
 
 @pytest.fixture
@@ -1369,13 +1369,13 @@ class SessionTokenTests(APITestCase):
     def test_links_use_token(self):
         from .models import McdaSession
         session = McdaSession.objects.create()
-        url = reverse("wizard", kwargs={"token": session.token, "step": 0})
+        url = reverse("wizard", kwargs={"token": session.token, "step": 1})
         self.assertIn(str(session.token), url)
         self.assertNotIn(f"/dss/{session.pk}/", url)
 
     def test_unknown_token_is_not_found(self):
         import uuid
-        url = reverse("wizard", kwargs={"token": uuid.uuid4(), "step": 0})
+        url = reverse("wizard", kwargs={"token": uuid.uuid4(), "step": 1})
         self.assertEqual(self.client.get(url).status_code, 404)
         response = self.client.get(f"/dss/results/{uuid.uuid4()}/")
         self.assertEqual(response.status_code, 404)

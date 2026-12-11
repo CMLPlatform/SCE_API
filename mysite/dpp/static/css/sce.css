@@ -244,3 +244,10 @@ body.auth { background: var(--sce-head); }
 
 /* Flowchart */
 .mermaid { background: #fff; margin: 0; }
+
+/* Decision support: importance blocks (dss importance.js) */
+.imp-block { width: 2rem; height: 1.25rem; border: 1px solid var(--bs-border-color); border-radius: 4px; background: #fff; padding: 0; }
+.imp-block:hover { border-color: var(--sce-primary); }
+.imp-block:focus-visible { outline: 2px solid var(--sce-primary); outline-offset: 1px; }
+.importance-bar { display: flex; height: 1.5rem; border-radius: 6px; overflow: hidden; background: var(--bs-light); }
+.importance-segment { display: flex; align-items: center; justify-content: center; color: #fff; font-size: 0.75rem; font-weight: 500; transition: width 0.2s; }

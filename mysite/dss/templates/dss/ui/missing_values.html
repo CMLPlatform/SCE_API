@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Step 3: Missing values{% endblock %}
+
+{% block content %}
+<div style="max-width: 1080px">
+  {% include "partials/ui_stepper.html" %}
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">Enter missing values</h1>
+      <p class="page-subtitle">The calculation cannot provide these values. Fields marked <span class="text-danger">*</span> are required. Enter a number, or a range <code>min, max</code> if you are uncertain.</p>
+    </div>
+  </div>
+
+  <form method="post" novalidate>
+    {% csrf_token %}
+    {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+
+    {% if form.rows %}
+    <div class="table-card mb-4">
+      <div class="table-responsive">
+        <table class="table table-sce align-middle">
+          <thead>
+            <tr>
+              <th scope="col">Criterion</th>
+              {% for alternative in form.alternatives %}<th scope="col">{{ alternative.name }}</th>{% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in form.rows %}
+            <tr>
+              <th scope="row" class="fw-normal">
+                {{ row.criterion.name }} <span class="text-danger" title="required">*</span>
+                <div class="text-secondary small">{{ row.criterion.group }}{% if row.criterion.unit %} · {{ row.criterion.unit }}{% endif %}</div>
+              </th>
+              {% for cell in row.cells %}
+              <td>
+                {% if cell %}
+                {% if row.binary %}
+                <select class="form-select form-select-sm{% if cell.errors %} is-invalid{% endif %}" name="{{ cell.html_name }}" id="{{ cell.id_for_label }}" aria-label="{{ row.criterion.name }}, {{ forloop.counter }}" required>
+                  {% for value, label in cell.field.choices %}<option value="{{ value }}"{% if cell.value|stringformat:"s" == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+                {% else %}
+                <input type="text" inputmode="decimal" class="form-control form-control-sm{% if cell.errors %} is-invalid{% endif %}" name="{{ cell.html_name }}" id="{{ cell.id_for_label }}" value="{{ cell.value|default_if_none:'' }}" placeholder="e.g. 0.5 or 0.2, 0.8" aria-label="{{ row.criterion.name }}, {{ forloop.counter }}" style="min-width: 120px" required>
+                {% endif %}
+                {% if cell.errors %}<div class="invalid-feedback">{{ cell.errors|join:", " }}</div>{% endif %}
+                {% else %}<span class="text-secondary small">calculated</span>{% endif %}
+              </td>
+              {% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% else %}
+    <div class="alert alert-success"><i class="bi bi-check-circle" aria-hidden="true"></i> Nothing to enter: the calculation provides all values.</div>
+    {% endif %}
+
+    {% url 'dss_ui:criteria' token=session.token as back_url %}
+    {% include "partials/wizard_nav.html" with back_url=back_url submit_label="Calculate" submit_icon="bi-calculator" %}
+  </form>
+</div>
+{% endblock %}

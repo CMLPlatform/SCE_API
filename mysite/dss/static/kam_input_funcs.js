@@ -296,7 +296,7 @@ document.getElementById('submit-btn').addEventListener('click', async () => {
     lbl.textContent = `${resp.status} ${resp.statusText}`;
     body.textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
     if (resp.ok && data.session_id) {
-      link.href = `/dss/${data.session_id}/step/0/`;
+      link.href = `/dss/${data.session_id}/step/1/`;
       link.classList.remove('d-none');
     }
   } catch (err) {

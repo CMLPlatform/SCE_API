@@ -1177,7 +1177,7 @@ def mcda(config: McdaConfig):
 
     elif analysis_type == "performance_uncertainty":
         results = run_performance_uncertainty(config)
-        plot.performance_uncertainty_figures(results)
+        plots = plot.performance_uncertainty_figures(results)
     
     # ============================================================
     # UNCERTAIN SCENARIO EXECUTION

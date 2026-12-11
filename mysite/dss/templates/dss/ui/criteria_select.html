@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}Step 2: Criteria{% endblock %}
+
+{% block content %}
+<div style="max-width: 980px">
+  {% include "partials/ui_stepper.html" %}
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">Select criteria</h1>
+      <p class="page-subtitle">Choose what to compare the alternatives on. <span class="badge rounded-pill text-bg-light border">calculated</span> values come from the calculation; for <span class="badge rounded-pill text-bg-warning">enter</span> criteria you give the values in the next step.</p>
+    </div>
+  </div>
+
+  <form method="post" novalidate id="criteria-form">
+    {% csrf_token %}
+    <div class="d-flex flex-wrap gap-3 align-items-center mb-3">
+      <label for="criteria-search" class="visually-hidden">Search criteria</label>
+      <input type="search" id="criteria-search" class="form-control" style="max-width: 360px" placeholder="Search criteria…" autocomplete="off">
+      <span class="text-secondary small"><span id="selected-count">{{ n_selected }}</span> selected</span>
+    </div>
+
+    {% for group in groups %}
+    <details class="card mb-2 criteria-group"{% if forloop.counter <= 6 %} open{% endif %}>
+      <summary class="card-header fs-6 d-flex justify-content-between">
+        <span>{{ group.name }}</span>
+        <span class="text-secondary small group-count"></span>
+      </summary>
+      <div class="card-body py-2">
+        {% for entry in group.entries %}
+        <div class="form-check criteria-entry py-1" data-search="{{ entry.label|lower }} {{ group.name|lower }} {{ entry.description|lower }}">
+          <input class="form-check-input" type="checkbox" name="criteria" value="{{ entry.key }}" id="crit-{{ group.name|slugify }}-{{ forloop.counter }}"{% if entry.selected %} checked{% endif %}>
+          <label class="form-check-label d-flex flex-wrap gap-2 align-items-center" for="crit-{{ group.name|slugify }}-{{ forloop.counter }}">
+            <span>{{ entry.label }}</span>
+            {% if entry.unit %}<span class="text-secondary small">({{ entry.unit }})</span>{% endif %}
+            {% if entry.type == "min" %}<span class="badge rounded-pill text-bg-warning-subtle border text-dark" title="Lower is better">min</span>
+            {% elif entry.type == "max" %}<span class="badge rounded-pill text-bg-success-subtle border text-dark" title="Higher is better">max</span>
+            {% elif entry.type == "binary" %}<span class="badge rounded-pill text-bg-info-subtle border text-dark" title="Present (yes) is better">yes/no</span>
+            {% else %}<span class="badge rounded-pill text-bg-primary-subtle border text-dark" title="Closest to the target is best">target {{ entry.type }}</span>{% endif %}
+            {% if entry.computable %}<span class="badge rounded-pill text-bg-light border">calculated</span>{% else %}<span class="badge rounded-pill text-bg-warning">enter</span>{% endif %}
+          </label>
+          {% if entry.description %}<div class="form-text mt-0">{{ entry.description }}</div>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </details>
+    {% endfor %}
+
+    {% if role == "kam" %}{% url 'dss_ui:kam_edit' token=session.token as back_url %}{% else %}{% url 'dss_ui:pd_edit' token=session.token as back_url %}{% endif %}
+    {% include "partials/wizard_nav.html" with back_url=back_url %}
+  </form>
+</div>
+{% endblock %}
+
+{% block extra_js_end %}
+<script>
+(function () {
+  const form = document.getElementById("criteria-form");
+  const search = document.getElementById("criteria-search");
+  const count = document.getElementById("selected-count");
+  function updateCounts() {
+    count.textContent = form.querySelectorAll("input[name=criteria]:checked").length;
+    form.querySelectorAll(".criteria-group").forEach(group => {
+      const n = group.querySelectorAll("input:checked").length;
+      group.querySelector(".group-count").textContent = n ? `${n} selected` : "";
+    });
+  }
+  search.addEventListener("input", () => {
+    const q = search.value.trim().toLowerCase();
+    form.querySelectorAll(".criteria-group").forEach(group => {
+      let visible = 0;
+      group.querySelectorAll(".criteria-entry").forEach(entry => {
+        const show = !q || entry.dataset.search.includes(q);
+        entry.classList.toggle("d-none", !show);
+        visible += show;
+      });
+      group.classList.toggle("d-none", visible === 0);
+      if (q && visible) group.open = true;
+    });
+  });
+  form.addEventListener("change", updateCounts);
+  updateCounts();
+})();
+</script>
+{% endblock %}

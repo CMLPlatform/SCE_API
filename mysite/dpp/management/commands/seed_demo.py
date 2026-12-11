@@ -305,5 +305,5 @@ def create_dss_sessions() -> dict:
     links = {}
     for label, data, user in [("process developer", pd_data, "pd"), ("key account manager", kam_data, "kam")]:
         session = calculate_kpis(data, user=user)
-        links[label] = reverse("wizard", kwargs={"token": session.token, "step": 0})
+        links[label] = reverse("wizard", kwargs={"token": session.token, "step": 1})
     return links

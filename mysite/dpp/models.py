@@ -1763,8 +1763,12 @@ class Publisher(models.Model):
                 self.status = 4
                 self.save()
             
-            # Step 5: LCA
-            if start_step <= 5:
+            # Step 5: LCA. Skipped if a complete LCA was made today
+            # (e.g. by the decision support tool) and the user did not ask
+            # to start at this step.
+            if start_step < 5 and lca.has_recent_lca(pl.final_product):
+                pass
+            elif start_step <= 5:
                 result = lca.create_supply_chain_lca(pl.final_product)
                 self.status = 5
                 self.save()

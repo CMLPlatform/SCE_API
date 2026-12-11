@@ -425,17 +425,50 @@ A DPP is uniquely identified by its registration number. It can be accessed thro
 ```
 
 # Decision Support System manual
-The Sustainability and Cost Module features a Decision Support System (DSS) that can be accessed through an API. It is specifically designed for supporting decisions in laser welding. The DSS has a user interface to guide you through the process of setting decision preferences, in four steps: KPI selection (including any missing KPI values), analysis setup, weights and thresholds, and sampling and ranking. The results page shows the ranking in charts and tables.
+The Sustainability and Cost Module features a Decision Support System (DSS) that can be accessed through an API. It is specifically designed for supporting decisions in laser welding. The API sessions have a wizard to set decision preferences, in four steps: KPI selection (including any missing KPI values), analysis setup, weights and thresholds, and sampling and ranking. A full user interface is described under "User interface" below. The results page shows the ranking in charts and tables.
 
 | Endpoint | Role | Returns |
 | --- | --- | --- |
 | `POST /dss/experiment/` | Process developer | The KPIs of one experiment |
 | `POST /dss/experiments/` | Process developer | A redirect to the wizard for comparing the experiments |
 | `POST /dss/welding-station/` | Key account manager | The KPIs of one welding station |
-| `POST /dss/welding-stations/` | Key account manager | `{"session_id": ...}`; the wizard is at `/dss/<session_id>/step/0/` |
+| `POST /dss/welding-stations/` | Key account manager | `{"session_id": ...}`; the wizard is at `/dss/<session_id>/step/1/` |
 | `POST /dss/calculate/` | Any | The MCDA ranking for a decision matrix and settings |
 
 The full API description is at `/schema/swagger/`. Example requests for each endpoint are in `mysite/dss/examples/`.
+
+## User interface
+After logging in, open **Decision support** in the menu (`/dss/app/`). You work as process developer (PD) or key account manager (KAM); the welcome page has a button to switch.
+
+| Step | Process developer | Key account manager |
+| --- | --- | --- |
+| 1 | Select experiments (grouped by weld length and materials) | Copy stations to other locations; build welding setups |
+| 2 | Select criteria from the catalogue | Idem |
+| 3 | Enter the values the calculation cannot provide | Idem |
+| 4 | Calculate KPIs, supply chain model and carbon footprint; performance matrix | Calculate KPIs, supply chain model and full LCA; performance matrix |
+| 5 | MCDA preferences (3 steps) | Idem |
+| 6 | Results; recommend experiments to KAM | Results; create a DPP for a setup |
+| 7 | | Enter DPP details (saved as your defaults), then publish |
+
+Step 4 runs in the background; the page shows its progress. The life cycle assessment takes about a minute and a half per alternative.
+
+- **Criteria catalogue**: `mysite/dss/data/criteria_catalogue.json`. Regenerate it after changing the dpp models with `python manage.py runscript make_criteria_catalogue`. You can make manual changes to `type`, `label`, `enabled`, `roles`, `unit` and `description`, and this won't be overwritten. Entries are grouped (`groups[].name` is the heading in step 2) and have these keys:
+
+  | Key | Meaning |
+  | --- | --- |
+  | `key` | Unique id: `<source>:<name>` |
+  | `label` | Name shown in the wizard, and the criterion name in the MCDA. |
+  | `source` | Where the value comes from: `kpi` (KPI calculation), `lca` (life cycle assessment) or `dpp` (an attribute of the supply chain model). |
+  | `type` | How the criterion is used: `min` or `max` (lower or higher is better), `binary` (present = 1, absent = 0; higher is better), or `null` (not selectable until someone sets a direction). |
+  | `unit` | Unit shown with the values. |
+  | `roles` | Roles that can select it: `pd`, `kam` or both. |
+  | `enabled` | `false` hides the entry. New dpp fields are enabled only for the models in `ENABLED_MODELS` of the script. |
+  | `description` | Help text shown in step 2 (for dpp fields: the model field's `help_text`). |
+  | `model`, `field` | DPP-only: the model and field the value is read from. |
+  | `field_type` | DPP-only: the kind of field: `boolean`, `number`, `text`, `link`, `date`, `file`, `data` (JSON) or `count` (number of linked objects). |
+
+- **Background processes**: `mysite/dss/data/background_links.json` links the materials, consumables and electricity of a welding supply chain to Brightway activities, per background database. Add an entry when you use a new material or consumable. Entries marked `"proxy": true` are stand-ins.
+- Pre- and post-processes are not yet linked to background processes, so setups that use them cannot be assessed (see the step 4 error message).
 
 ## API access
 To receive decision support for comparing different laser welding parameters, send a post request to [main-domain.com/dss/experiments/]. The request should contain a list of experiments with the following structure:

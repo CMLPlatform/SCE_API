@@ -932,14 +932,23 @@ def select_supply_chain(root_product, max_depth=None):
     traverse(root_product)
     return processes_to_include
 
-def lca_calculations(activity, family: str = 'EF v3.1'):
+def filter_methods(methods: list[tuple], family: str, names=None) -> list[tuple]:
+    """The methods whose indicator name is in `names` (case-insensitive); all if names is None."""
+    if names is None:
+        return methods
+    wanted = {name.lower() for name in names}
+    return [m for m in methods if indicator_name(m, family).lower() in wanted]
+
+def lca_calculations(activity, family: str = 'EF v3.1', methods_filter=None):
     """Calculate LCA results for 1 unit of activity output. CC-BY EMPA
     
     :param activity: Brigtway activity
     :param family (str): Name of a LCIA method family
+    :param methods_filter: Indicator names (e.g. ['climate change']) to calculate;
+        None for all methods of the family.
     """
     # Select methods belonging to family
-    methods = select_methods(family)
+    methods = filter_methods(select_methods(family), family, methods_filter)
     logger.debug(f"{len(methods)} EF methods found")
     if not methods:
         logger.warning(f"No {family} methods available.")
@@ -960,13 +969,29 @@ def lca_calculations(activity, family: str = 'EF v3.1'):
         results.append((indicator_name(m, family), lca.score, bwd.methods[m].get("unit")))
     return results
 
-def create_supply_chain_lca(product, lcia_family='EF v3.1'):
+def has_recent_lca(product, lcia_family='EF v3.1', date=None) -> bool:
+    """Whether `product` has an LCA of `lcia_family` from `date` (default: today)
+    with a score for every indicator of the family. Used to avoid repeating
+    a calculation, e.g. after the decision support tool ran it."""
+    date = date or datetime.date.today()
+    evaluation = SustainabilityEvaluation.objects.filter(
+        product=product, impact_assessment_method=lcia_family, assessment_date=date,
+    ).first()
+    if evaluation is None:
+        return False
+    indicators = ImpactIndicator.objects.filter(indicator_set__name=lcia_family)
+    scored = SustainabilityScore.objects.filter(evaluation=evaluation).values("impact_indicator")
+    return indicators.exists() and not indicators.exclude(pk__in=scored).exists()
+
+def create_supply_chain_lca(product, lcia_family='EF v3.1', methods=None):
     """
     Create a SustainabilityEvaluation by doing LCA
     for 1 unit of `product`.
     
     :param product: The final product for which to do LCA
     :type product: Flow
+    :param methods: Indicator names to calculate (e.g. ['climate change']),
+        or None for all methods of the family.
     """
     setup_project()
     method_set = ensure_methods(lcia_family)
@@ -982,6 +1007,8 @@ def create_supply_chain_lca(product, lcia_family='EF v3.1'):
     if not created:
         # Remove only the old scores of this assessment, not those of other products
         SustainabilityScore.objects.filter(evaluation=evaluation).delete()
+        evaluation.assessment_date = datetime.date.today()
+        evaluation.save(update_fields=["assessment_date"])
 
     # Create unique Brightway database
     db_name = f"dpp_{product.model.name}_{product.pk}"
@@ -1008,7 +1035,7 @@ def create_supply_chain_lca(product, lcia_family='EF v3.1'):
     
     # Perform LCA
     ref_activity = db.get(product.manufacturing_info.pk)
-    results = lca_calculations(ref_activity, lcia_family)
+    results = lca_calculations(ref_activity, lcia_family, methods)
     #TODO: contribution analysis
     # Create SustainabilityScores to store results
     if created:

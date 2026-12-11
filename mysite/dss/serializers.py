@@ -202,6 +202,8 @@ class ExperimentComparisonSerializer(serializers.ListSerializer):
 
 class WeldStationSerializer(serializers.ModelSerializer):
     """Weld station input with camelCase keys; validated_data is snake_case."""
+    name = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    country = serializers.CharField(max_length=50, required=False, allow_blank=True)
     maxPowerkW = serializers.FloatField(min_value=0, source="max_power_kw")
     laserEfficiency = serializers.IntegerField(
         min_value=0, max_value=100, default=34, source="laser_efficiency"
@@ -218,8 +220,8 @@ class WeldStationSerializer(serializers.ModelSerializer):
     class Meta:
         model = WeldStation
         fields = [
-            "id", "maxPowerkW", "laserEfficiency", "weldingStationPowerkW",
-            "nOperators", "maintenanceCosts", "capex",
+            "id", "name", "country", "maxPowerkW", "laserEfficiency",
+            "weldingStationPowerkW", "nOperators", "maintenanceCosts", "capex",
             "operator", "productivity",
         ]
 
@@ -454,7 +456,7 @@ class McdaRequestSerializer(serializers.Serializer):
                 if unknown:
                     raise ValidationError({field: f"Unknown criteria: {unknown}."})
 
-        if data["groups"]:
+        if data.get("groups"):
             # Check that groups are defined consistently
             for field in ["group_weights", "local_weights", "group_ranks", "local_ranks"]:
                 if dic := data.get(field):
@@ -472,21 +474,18 @@ class McdaRequestSerializer(serializers.Serializer):
                 raise ValidationError(
                     f"Criteria missing from groups: {missing}"
                 )
-        # Some weight_modes require group data
-        if data["weight_mode"] == "group":
-            if not data["groups"]:
-                ValidationError("For grouped weighting, specify 'groups'")
-        elif data["weight_mode"] == "hierarchical":
-            if (not data["group_weights"]) or (data["groups"]):
-                ValidationError(
-                    "Hierarchical weighting requires both 'groups' and 'group_weights'"
-                )
+        # Hierarchical weighting requires group weights. Groups are optional:
+        # McdaCalculationView falls back to its DEFAULT_GROUPS.
+        if data["weight_mode"] == "hierarchical" and not data.get("group_weights"):
+            raise ValidationError(
+                "Hierarchical weighting requires 'group_weights'."
+            )
         # Each group must have a weight; they must sum to 1
         if data.get("group_weights"):
-            missing = set(data["groups"].keys()) - set(data["group_weights"].keys())
+            missing = set(data.get("groups", {}).keys()) - set(data["group_weights"].keys())
             if missing:
                 raise ValidationError(
-                    f"Criteria missing from grouped_weights: {missing}"
+                    f"Groups missing from group_weights: {missing}"
                 )
             total = sum(weight.mean for weight in data["group_weights"].values())
             if abs(1 - total) > 1e-6:
@@ -513,8 +512,8 @@ class McdaRequestSerializer(serializers.Serializer):
                         f"Expected threshold as number, received: {th}"
                     )
         # When veto is used, veto_thresholds must be specified
-        if data["veto_type"] != "no" and not data["veto_thresholds"]:
-            raise serializers.ValueError(
+        if data["veto_type"] != "no" and not data.get("veto_thresholds"):
+            raise ValidationError(
                 "veto_thresholds must be provided when veto is used."
             )
         
