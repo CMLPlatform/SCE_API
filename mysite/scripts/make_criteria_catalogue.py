@@ -31,6 +31,7 @@ from pathlib import Path
 
 from django.apps import apps
 from django.db import models
+from django.utils.text import capfirst
 
 CATALOGUE_PATH = Path(__file__).resolve().parent.parent / "dss" / "data" / "criteria_catalogue.json"
 ANNOTATIONS = ("type", "label", "enabled", "roles", "unit", "description")
@@ -151,11 +152,11 @@ def dpp_entries() -> dict[str, list[dict]]:
             if kind is None:
                 continue
             path = f"{model.__name__}.{field.name}"
-            label = str(field.verbose_name)
-            label = f"Number of {label}" if kind == "count" else label.capitalize()
+            label = str(field.verbose_name)  # capfirst keeps capitals such as "TARIC"
+            label = f"Number of {label}" if kind == "count" else capfirst(label)
             entries.append({
                 "key": f"dpp:{path}",
-                "label": f"{label} ({model._meta.verbose_name})",
+                "label": label,  # The group names the model
                 "source": "dpp",
                 "type": DEFAULT_TYPES.get(path, ctype),
                 "unit": "",
@@ -167,7 +168,7 @@ def dpp_entries() -> dict[str, list[dict]]:
                 "field_type": kind,
             })
         if entries:
-            groups[f"DPP: {str(model._meta.verbose_name).capitalize()}"] = entries
+            groups[f"DPP: {capfirst(str(model._meta.verbose_name))}"] = entries
     return groups
 
 

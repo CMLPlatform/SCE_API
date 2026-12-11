@@ -15,7 +15,7 @@
 {% include "partials/session_chips.html" %}
 
 {% if alternatives %}
-{% if session.user_type == "pd" %}
+{% if session.role == "pd" %}
 {% include "partials/section_header.html" with title="Recommend experiments" hint="Recommended experiments are listed first for key account managers when they build welding setups." %}
 {% else %}
 {% include "partials/section_header.html" with title="Create a digital product passport" hint="Create the DPPs for the product of a welding setup. You enter the DPP data in the next step." %}
@@ -28,7 +28,7 @@
       <tr>
         <td>{{ alt.name }}</td>
         <td class="text-end">
-          {% if session.user_type == "pd" and alt.experiment %}
+          {% if session.role == "pd" and alt.experiment %}
           <form method="post" action="{% url 'dss_ui:recommend' token=session.token pk=alt.pk %}" class="d-inline">
             {% csrf_token %}
             {% if alt.experiment.recommended %}
@@ -40,7 +40,7 @@
             <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-star" aria-hidden="true"></i>Recommend for KAM</button>
             {% endif %}
           </form>
-          {% elif session.user_type == "kam" %}
+          {% elif session.role == "kam" %}
           {% if alt.production_line %}
           <a class="btn btn-sm btn-primary" href="{% url 'dss_ui:dpp' token=session.token pk=alt.pk %}"><i class="bi bi-qr-code" aria-hidden="true"></i>Create DPP</a>
           {% else %}

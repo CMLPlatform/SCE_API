@@ -2,7 +2,7 @@
 from django import forms
 from django.forms import BaseModelFormSet, modelformset_factory
 
-from dpp.models import DppDetails, ProductProperties, Publisher
+from dpp.models import Company, DppDetails, ProductProperties, Publisher
 
 from .models import DppDefaults, Experiment, WeldingSetup, WeldStation
 from .serializers import load_process_defaults
@@ -11,10 +11,13 @@ QUALITATIVE = ("low", "medium", "high")
 
 
 class StationForm(forms.ModelForm):
-    """Inline edit of a station's name and location (KAM 1a)."""
+    """Inline edit of a station in the station list, its fields side by side."""
     class Meta:
         model = WeldStation
-        fields = ["name", "country"]
+        fields = ["name", "country", "max_power_kw", "welding_station_power_kw",
+                  "n_operators", "maintenance_costs", "capex"]
+        labels = {"country": "Location", "maintenance_costs": "Maintenance (€/year)",
+                  "capex": "CAPEX (€)", "n_operators": "Operators"}
 
 
 def base_material(experiment: Experiment) -> str | None:
@@ -48,13 +51,78 @@ def default_process_time(name: str, material: str | None) -> float | list[float]
     return 0.0
 
 
-def productivity_names() -> list[str]:
-    """Names of all productivity KPIs of all stations, in first-seen order."""
-    names = {}
+def productivity_targets() -> dict[str, str]:
+    """Target ("min", "max" or a number) of every productivity KPI of the
+    stations, by name, in first-seen order."""
+    targets = {}
     for productivity in WeldStation.objects.values_list("productivity", flat=True):
         for kpi in productivity:
-            names.setdefault(kpi["name"], None)
-    return list(names)
+            targets.setdefault(kpi["name"], kpi.get("target", "max"))
+    return targets
+
+
+def productivity_names() -> list[str]:
+    """Names of all productivity KPIs of all stations, in first-seen order."""
+    return list(productivity_targets())
+
+
+def parse_productivity_value(value: str) -> str | float | None:
+    """A productivity value as entered: "low", "medium", "high" or a number.
+    None if empty; raises ValidationError otherwise."""
+    value = (value or "").strip().lower()
+    if not value:
+        return None
+    if value in QUALITATIVE:
+        return value
+    try:
+        return float(value)
+    except ValueError:
+        raise forms.ValidationError('Enter "low", "medium", "high" or a number.')
+
+
+class StationCreateForm(forms.ModelForm):
+    """A new welding station (KAM 1a), with a value per known productivity KPI."""
+
+    class Meta:
+        model = WeldStation
+        fields = [
+            "name", "country", "operator", "max_power_kw", "welding_station_power_kw",
+            "laser_efficiency", "n_operators", "maintenance_costs", "capex",
+        ]
+        labels = {"maintenance_costs": "Maintenance costs (€/year)", "capex": "CAPEX (€)"}
+        help_texts = {"maintenance_costs": ""}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["name"].required = True
+        self.fields["operator"].queryset = Company.objects.order_by("name")
+        self.fields["operator"].help_text = "Company that operates the station (optional)."
+        self.productivity_targets = productivity_targets()
+        for i, (name, target) in enumerate(self.productivity_targets.items()):
+            self.fields[f"prod_{i}"] = forms.CharField(
+                required=False, label=name,
+                help_text=f'"low", "medium", "high" or a number. Target: {target}.',
+            )
+
+    def clean(self):
+        cleaned = super().clean()
+        for i in range(len(self.productivity_targets)):
+            try:
+                cleaned[f"prod_{i}"] = parse_productivity_value(cleaned.get(f"prod_{i}"))
+            except forms.ValidationError as error:
+                self.add_error(f"prod_{i}", error)
+        return cleaned
+
+    def save(self, commit=True):
+        station = super().save(commit=False)
+        station.productivity = [
+            {"name": name, "value": self.cleaned_data[f"prod_{i}"], "target": target}
+            for i, (name, target) in enumerate(self.productivity_targets.items())
+            if self.cleaned_data.get(f"prod_{i}") is not None
+        ]
+        if commit:
+            station.save()
+        return station
 
 
 class SetupForm(forms.ModelForm):
@@ -67,7 +135,7 @@ class SetupForm(forms.ModelForm):
         required=False, widget=forms.SelectMultiple(attrs={"size": 5}),
     )
     recyclability = forms.CharField(
-        max_length=5, help_text='"low", "medium", "high" or a fraction (0-1).',
+        max_length=6, help_text='"low", "medium", "high" or a fraction (0-1).',
         widget=forms.TextInput(attrs={"list": "recyclability-options"}),
     )
 
@@ -118,12 +186,10 @@ class SetupForm(forms.ModelForm):
     def clean(self):
         cleaned = super().clean()
         for i in range(len(self.productivity_names)):
-            value = cleaned.get(f"prod_{i}", "").strip().lower()
-            if value and value not in QUALITATIVE:
-                try:
-                    float(value)
-                except ValueError:
-                    self.add_error(f"prod_{i}", 'Enter "low", "medium", "high" or a number.')
+            try:
+                cleaned[f"prod_{i}"] = parse_productivity_value(cleaned.get(f"prod_{i}"))
+            except forms.ValidationError as error:
+                self.add_error(f"prod_{i}", error)
         return cleaned
 
     def save(self, commit=True):
@@ -137,13 +203,9 @@ class SetupForm(forms.ModelForm):
         station_targets = {kpi["name"]: kpi.get("target", "max") for kpi in setup.station.productivity}
         overrides = []
         for i, name in enumerate(self.productivity_names):
-            value = self.cleaned_data.get(f"prod_{i}", "").strip().lower()
-            if value:
-                overrides.append({
-                    "name": name,
-                    "value": value if value in QUALITATIVE else float(value),
-                    "target": station_targets.get(name, "max"),
-                })
+            value = self.cleaned_data.get(f"prod_{i}")
+            if value is not None:
+                overrides.append({"name": name, "value": value, "target": station_targets.get(name, "max")})
         setup.productivity = overrides
         if commit:
             setup.save()

@@ -12,6 +12,7 @@ urlpatterns = [
     path("<uuid:token>/experiments/", v.ExperimentSelectView.as_view(), name="pd_edit"),
     # KAM 1a and 1
     path("kam/stations/", v.StationListView.as_view(), name="stations"),
+    path("kam/stations/new/", v.StationCreateView.as_view(), name="station_create"),
     path("kam/stations/<int:pk>/duplicate/", v.StationDuplicateView.as_view(), name="station_duplicate"),
     path("kam/stations/<int:pk>/edit/", v.StationEditView.as_view(), name="station_edit"),
     path("kam/setups/", v.SetupBuilderView.as_view(), name="kam_setups"),

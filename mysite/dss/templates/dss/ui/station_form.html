@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}New welding station{% endblock %}
+
+{% block content %}
+<div style="max-width: 1080px">
+  {% include "partials/ui_stepper.html" %}
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">New welding station</h1>
+      <p class="page-subtitle">Fields marked <span class="asteriskField">*</span> are required. Without a location, the KPIs use the country of the experiment.</p>
+    </div>
+  </div>
+
+  <div class="card" style="max-width: 820px">
+    <div class="card-body">
+      {% include "dpp/partials/form_card.html" %}
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -29,6 +29,7 @@ from .forms import (
     used_group_names,
 )
 from .plot import fig_to_bytes
+from .ui_views import ROLES, steps
 from .kpi_calc import (
     PLOT_TIMEOUT, RESULT_NAMES, _build_sections,
     lookup, qual_to_val, PD_STATION_DEFAULTS, pd_kpi_input,
@@ -171,8 +172,7 @@ class WeldingSetupKpiView(OpenApiView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        # Import here to avoid circular imports
-        from .lca import build_supply_chain
+        from .lca import build_supply_chain  # Import here: loads Brightway (slow)
 
         serializer = WeldingSetupSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -182,7 +182,7 @@ class WeldingSetupKpiView(OpenApiView):
         results = {
             "setup_id": setup.pk,
             "kpis": calculate_experiment_kpis(data, "kam"),
-            "chain_id": build_supply_chain(data, request.user),
+            "chain_id": build_supply_chain(data, request.user).pk,
         }
         return Response(results, status=status.HTTP_201_CREATED)
 
@@ -214,7 +214,7 @@ class KamComparisonInitView(OpenApiView):
             WeldingSetup(**item).as_kpi_input()
             for item in serializer.validated_data
         ]
-        session = calculate_kpis(valid_data, user="kam")
+        session = calculate_kpis(valid_data, role="kam")
 
         return Response({"session_id": str(session.token)}, status=status.HTTP_201_CREATED)
 
@@ -233,9 +233,8 @@ def ui_session_context(session: McdaSession, current: str) -> dict:
     """Stepper of the UI workflow, for sessions made in the UI."""
     if session.user_id is None:
         return {}
-    from .ui_views import ROLES, steps
-    return {"ui_steps": steps(session, session.user_type, current),
-            "role_name": ROLES.get(session.user_type, "")}
+    return {"ui_steps": steps(session, session.role, current),
+            "role_name": ROLES.get(session.role, "")}
 
 
 class McdaWizardView(View):
@@ -496,11 +495,11 @@ class McdaCalculationView(OpenApiView):
 class SupplyChainCreateView(APIView):
     """Receives process names and parameters, returns a supply chain ID"""
     def post(self, request):
-        from .lca import build_supply_chain
+        from .lca import build_supply_chain  # Import here: loads Brightway (slow)
 
         serializer = SupplyChainRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data  # contains UncertainValue objects
 
-        chain_id = build_supply_chain(data, request.user)
-        return Response({"chain_id": chain_id}, status=status.HTTP_201_CREATED)
+        line = build_supply_chain(data, request.user)
+        return Response({"chain_id": line.pk}, status=status.HTTP_201_CREATED)

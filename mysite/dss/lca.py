@@ -2,17 +2,23 @@ import fnmatch
 import json
 from pathlib import Path
 
+import bw2data as bwd
+from bw2calc import LCA
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import ProtectedError, RestrictedError
 
+from dpp import lca as dpp_lca
 from dpp.models import (
+    BackgroundProcess,
     Facility,
+    ManufacturingProcess,
     Process,
     ProductExchange,
     ProductModel,
     ProductionLine,
+    SustainabilityScore,
     Transport,
     get_unknown_company,
 )
@@ -49,7 +55,7 @@ def add_input(
         )
 
 @transaction.atomic
-def build_supply_chain(exp: dict, created_by: User | None = None, name_prefix: str = "") -> int:
+def build_supply_chain(exp: dict, created_by: User | None = None, name_prefix: str = "") -> ProductionLine:
     """Convert welding setup data to a production line.
     The operator is a Company instance, or None for an unknown company.
     Without scrap_rate (PD data), no scrap is assumed; without pre- or
@@ -162,7 +168,7 @@ def build_supply_chain(exp: dict, created_by: User | None = None, name_prefix: s
             "serv",
         )
 
-    return line.pk
+    return line
 
 
 # -----------------------------------
@@ -185,8 +191,6 @@ def select_background_database(databases) -> str:
     """The first of `databases` that is installed and whose biosphere the
     selected impact methods use (else their emissions would count as zero).
     Brightway's project must be set."""
-    import bw2data as bwd
-    from dpp import lca as dpp_lca
 
     installed = [db for db in databases if db in bwd.databases]
     if not installed:
@@ -234,7 +238,6 @@ _ACTIVITY_INDEX: dict[str, dict[str, list]] = {}
 def _activities_named(db_name: str, name: str) -> list:
     """Activities of a database by lower-case name. The index is built once
     per process: a scan of a large database takes many seconds."""
-    import bw2data as bwd
     if db_name not in _ACTIVITY_INDEX:
         index = {}
         for act in bwd.Database(db_name):
@@ -247,7 +250,6 @@ def _find_activity(db_name: str, spec: dict, country: str):
     """The Brightway activity for a link spec: by code, or by exact name
     (case-insensitive) in the first location of spec["locations"] that has it.
     "{country}" in a location is replaced by the facility country."""
-    import bw2data as bwd
     if spec.get("code"):
         return bwd.Database(db_name).get(spec["code"])
     candidates = _activities_named(db_name, spec["name"])
@@ -270,8 +272,6 @@ def link_background_processes(line) -> None:
     the exchange is moved to that product (a background process makes one
     product). Raises DppDataError listing the inputs that have no link.
     """
-    from dpp import lca as dpp_lca
-    from dpp.models import BackgroundProcess
 
     dpp_lca.setup_project()  # Select the Brightway project before searching it
     config = load_background_links()
@@ -322,13 +322,12 @@ def link_background_processes(line) -> None:
             )
     if missing:
         raise dpp_lca.DppDataError(
-            "No background process is known for: " + ", ".join(sorted(set(missing))) +
+            "No background process known for: " + ", ".join(sorted(set(missing))) +
             f". Add them to dss/data/{LINKS_PATH.name}."
         )
 
 
 def gwp_method(family: str = "EF v3.1") -> tuple:
-    from dpp import lca as dpp_lca
     methods = dpp_lca.filter_methods(dpp_lca.select_methods(family), family, [GWP_METHOD])
     if not methods:
         raise RuntimeError(f"No '{GWP_METHOD}' method in {family}.")
@@ -340,10 +339,6 @@ def welding_process_gwp(line) -> float:
     per weld: its electricity and consumables, without materials and
     pre-/post-processes. Uses the same background processes as the
     supply chain LCA, so call link_background_processes first."""
-    import bw2data as bwd
-    from bw2calc import LCA
-    from dpp import lca as dpp_lca
-    from dpp.models import BackgroundProcess
 
     dpp_lca.setup_project()
     process = line.bop.get(functional_flow_id=line.final_product_id)
@@ -370,8 +365,6 @@ def supply_chain_lca(line, methods=None) -> dict[str, float]:
     """LCA of 1 unit of the line's final product. Links background processes,
     aggregates the production line and calculates `methods` (indicator names;
     None for all). Returns {indicator name (lower case): score}."""
-    from dpp import lca as dpp_lca
-    from dpp.models import SustainabilityScore
 
     link_background_processes(line)
     # Inputs without transport data (electricity, services) are not transported
@@ -393,7 +386,6 @@ def delete_supply_chain(line) -> bool:
     """Delete a supply chain made by build_supply_chain: the production line,
     its final product and aggregated process, and its Brightway database.
     Lines with a publisher (DPPs may exist) are kept. Returns whether deleted."""
-    from dpp.models import ManufacturingProcess
 
     if hasattr(line, "publisher"):
         return False
@@ -410,7 +402,6 @@ def delete_supply_chain(line) -> bool:
         return False  # The product is used elsewhere
     if db_name:
         try:
-            import bw2data as bwd
             if db_name in bwd.databases:
                 del bwd.databases[db_name]
         except Exception:  # Brightway not set up: nothing to remove

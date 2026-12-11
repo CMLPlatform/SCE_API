@@ -12,11 +12,10 @@ from .catalogue import is_computable, load_catalogue, missing_cells, resolve_dpp
 from .forms import WeightsThresholdsForm
 from .lca import build_supply_chain, delete_supply_chain, welding_process_gwp
 from .models import (
-    CritGroup, Criterion, DecisionMatrix, DppDefaults, Experiment, McdaSession,
+    CritGroup, Criterion, DecisionMatrix, DppDefaults, McdaSession,
     WeldingSetup, WeldStation,
 )
 from .tests import create_experiment, create_station
-from .ui_views import ROLE_KEY
 
 SYNC = override_settings(DSS_SYNC_CALCULATION=True, DSS_RUN_LCA=False)
 
@@ -42,7 +41,7 @@ class CatalogueTests(TestCase):
 
     def test_quality_parameters_of_alternatives_are_added(self):
         experiment = create_experiment()
-        session = McdaSession.objects.create(user_type="pd")
+        session = McdaSession.objects.create(role="pd")
         alt = DecisionMatrix.objects.create(session=session, name="a", experiment=experiment)
         groups = {g["name"]: g["entries"] for g in load_catalogue("pd", [alt])}
         self.assertEqual(groups["Technical quality"][0]["key"], "quality:strength")
@@ -112,7 +111,7 @@ class DppValueTests(TestCase):
         experiment = create_experiment(experimentId=30)
         data = {**experiment.as_kpi_input(), "laser_efficiency": 34,
                 "welding_station_power_kw": 2, "cycle_time": 300, "scrap_rate": 0.1}
-        self.line = ProductionLine.objects.get(pk=build_supply_chain(data, make_user("dpp-user")))
+        self.line = build_supply_chain(data, make_user("dpp-user"))
 
     def test_link_presence(self):
         entry = {"model": "ProductionLine", "field": "facility", "type": "binary", "field_type": "link"}
@@ -158,11 +157,17 @@ class PdFlowTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn("login", response.url)
 
-    def test_switch_role(self):
-        self.client.post(reverse("dss_ui:welcome"), {"action": "switch"})
-        self.assertEqual(self.client.session[ROLE_KEY], "kam")
-        response = self.client.post(reverse("dss_ui:welcome"), {"action": "start"})
-        self.assertRedirects(response, reverse("dss_ui:stations"))
+    def test_welcome_starts_either_role(self):
+        response = self.client.get(reverse("dss_ui:welcome"))
+        self.assertContains(response, reverse("dss_ui:pd_select"))
+        self.assertContains(response, reverse("dss_ui:stations"))
+
+    def test_pages_without_session_have_their_role(self):
+        response = self.client.get(reverse("dss_ui:pd_select"))
+        self.assertEqual(response.context["role"], "pd")
+        response = self.client.get(reverse("dss_ui:stations"))
+        self.assertEqual(response.context["role"], "kam")
+        self.assertEqual(response.context["ui_steps"][0]["key"], "stations")
 
     def test_experiments_grouped_and_warning(self):
         response = self.client.get(reverse("dss_ui:pd_select"))
@@ -179,7 +184,7 @@ class PdFlowTests(TestCase):
     def start(self) -> McdaSession:
         self.client.post(reverse("dss_ui:pd_select"), {"experiments": [1, 2]})
         session = McdaSession.objects.get()
-        self.assertEqual((session.user, session.user_type), (self.user, "pd"))
+        self.assertEqual((session.user, session.role), (self.user, "pd"))
         return session
 
     def test_full_flow(self):
@@ -283,9 +288,9 @@ class PdFlowTests(TestCase):
     def test_deleting_a_session_removes_its_supply_chains(self):
         session = self.start()
         alt = session.alternatives.first()
-        line = ProductionLine.objects.get(pk=build_supply_chain(
+        line = build_supply_chain(
             {**alt.experiment.as_kpi_input(), "laser_efficiency": 34, "welding_station_power_kw": 2},
-            self.user, name_prefix="DSS test: "))
+            self.user, name_prefix="DSS test: ")
         alt.production_line = line
         alt.save()
         session.delete()
@@ -297,9 +302,6 @@ class KamFlowTests(TestCase):
     def setUp(self):
         self.user = make_user("kam-user")
         self.client.force_login(self.user)
-        session = self.client.session
-        session[ROLE_KEY] = "kam"
-        session.save()
         self.experiment = create_experiment(experimentId=10)
         self.s1 = create_station(name="Line A")
         self.s2 = create_station(name="Line B", maxPowerkW=12)
@@ -326,8 +328,12 @@ class KamFlowTests(TestCase):
         response = self.client.post(reverse("dss_ui:station_duplicate", kwargs={"pk": self.s1.pk}))
         copy = WeldStation.objects.get(name="Line A-copy")
         self.assertIn(f"edit={copy.pk}", response.url)
+        fields = {"name": "Line A Poland", "country": "PL", "max_power_kw": copy.max_power_kw,
+                  "welding_station_power_kw": copy.welding_station_power_kw,
+                  "n_operators": copy.n_operators, "maintenance_costs": copy.maintenance_costs,
+                  "capex": ""}
         self.client.post(reverse("dss_ui:station_edit", kwargs={"pk": copy.pk}),
-                         {f"st{copy.pk}-name": "Line A Poland", f"st{copy.pk}-country": "PL"})
+                         {f"st{copy.pk}-{name}": value for name, value in fields.items()})
         copy.refresh_from_db()
         self.assertEqual((copy.name, str(copy.country)), ("Line A Poland", "PL"))
         self.assertEqual(copy.max_power_kw, self.s1.max_power_kw)
@@ -373,9 +379,9 @@ class KamFlowTests(TestCase):
         self.assertEqual(session.status, "calculated", session.error_message)
         alt = session.alternatives.get(setup=setup)
         self.assertEqual(alt.values["efficiency"], 0)  # "low" overrides the station's "high"
-        self.assertEqual(alt.values["Brand (product model)"], 0.0)  # Binary: absent
-        self.assertEqual(alt.values["Main output (process)"], 1.0)  # Link: present
-        self.assertEqual(alt.values["Number of compliance documents (DPP details)"], 0.0)
+        self.assertEqual(alt.values["Brand"], 0.0)  # Binary: absent
+        self.assertEqual(alt.values["Main output"], 1.0)  # Link: present
+        self.assertEqual(alt.values["Number of compliance documents"], 0.0)
         line = alt.production_line
         self.assertTrue(line.name.startswith("DSS "))
 
@@ -421,10 +427,10 @@ class LcaHelperTests(TestCase):
                 "welding_station_power_kw": 2, "cycle_time": 300, "scrap_rate": 0.1,
                 "preprocesses": [{"name": "pickling", "time": 5}], "postprocesses": []}
         self.data = data
-        self.line = ProductionLine.objects.get(pk=build_supply_chain(data, self.user))
+        self.line = build_supply_chain(data, self.user)
 
     def test_facility_is_reused(self):
-        line2 = ProductionLine.objects.get(pk=build_supply_chain(self.data, self.user))
+        line2 = build_supply_chain(self.data, self.user)
         self.assertEqual(line2.facility, self.line.facility)
 
     def test_welding_gwp_counts_only_energy_and_consumables(self):
@@ -437,7 +443,7 @@ class LcaHelperTests(TestCase):
         lca = MagicMock(score=2.5)
         with patch("dpp.lca.setup_project"), \
              patch("bw2data.get_activity", side_effect=lambda key: key), \
-             patch("bw2calc.LCA", return_value=lca) as lca_class, \
+             patch("dss.lca.LCA", return_value=lca) as lca_class, \
              patch("dss.lca.gwp_method", return_value=("EF v3.1", "climate change")):
             result = welding_process_gwp(self.line)
         self.assertEqual(result, 2.5)
@@ -467,3 +473,123 @@ class WeightFormTests(TestCase):
         self.assertEqual(session.local_weights, {"Economic": {"a": 0.25, "b": 0.75}, "Quality": {"c": 1.0}})
         self.assertEqual(session.group_weights, {"Economic": 0.25, "Quality": 0.75})
         self.assertEqual(set(session.build_config().groups), {"Economic", "Quality"})
+
+
+class StationCreateTests(TestCase):
+    def setUp(self):
+        self.url = reverse("dss_ui:station_create")
+        create_station(name="Template")  # Known productivity KPI: efficiency (target max)
+        self.data = {
+            "name": "Line C", "country": "FR", "max_power_kw": 8, "welding_station_power_kw": 10,
+            "laser_efficiency": 30, "n_operators": 2, "maintenance_costs": 5000, "prod_0": "Medium",
+        }
+
+    def test_login_required(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("login"), response["Location"])
+
+    def test_create_with_productivity(self):
+        self.client.force_login(make_user("kam-user"))
+        self.assertContains(self.client.get(self.url), "efficiency")
+        response = self.client.post(self.url, self.data)
+        station = WeldStation.objects.get(name="Line C")
+        self.assertRedirects(response, f"{reverse('dss_ui:stations')}#station-{station.pk}",
+                             fetch_redirect_response=False)
+        self.assertEqual(str(station.country), "FR")
+        self.assertEqual(station.productivity, [{"name": "efficiency", "value": "medium", "target": "max"}])
+
+    def test_next_is_followed_only_within_the_site(self):
+        self.client.force_login(make_user("kam-user"))
+        back = reverse("dss_ui:kam_setups")
+        response = self.client.post(f"{self.url}?next={back}", self.data)
+        self.assertRedirects(response, back, fetch_redirect_response=False)
+        response = self.client.post(f"{self.url}?next=https://evil.example/", {**self.data, "name": "Line D"})
+        self.assertTrue(response["Location"].startswith(reverse("dss_ui:stations")))
+
+    def test_invalid_productivity_is_rejected(self):
+        self.client.force_login(make_user("kam-user"))
+        response = self.client.post(self.url, {**self.data, "prod_0": "excellent"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("prod_0", response.context["form"].errors)
+        self.assertFalse(WeldStation.objects.filter(name="Line C").exists())
+
+
+class RoleTests(TestCase):
+    def test_api_sessions_get_their_role(self):
+        from .kpi_calc import calculate_kpis, pd_kpi_input
+        data = [pd_kpi_input(create_experiment(experimentId=n).as_kpi_input()) for n in (40, 41)]
+        self.assertEqual(calculate_kpis(data, role="pd").role, McdaSession.Role.PD)
+
+
+class SetupCycleTimeTests(TestCase):
+    """A cycle cannot be shorter than the welding: weld length / weld speed."""
+
+    def setUp(self):
+        self.experiment = create_experiment(experimentId=50)  # 600 mm at 3 mm/s: 200 s
+        self.station = create_station(name="Line Z")
+
+    def test_model_validation(self):
+        from django.core.exceptions import ValidationError
+        setup = WeldingSetup(experiment=self.experiment, station=self.station,
+                             cycle_time=150, scrap_rate=0, recyclability="high")
+        with self.assertRaises(ValidationError) as caught:
+            setup.full_clean()
+        self.assertIn("cycle_time", caught.exception.message_dict)
+        setup.cycle_time = 200
+        setup.full_clean()
+
+    def test_api_rejects_short_cycle(self):
+        from .serializers import WeldingSetupSerializer
+        from .tests import setup_payload
+        serializer = WeldingSetupSerializer(data=setup_payload(self.experiment, self.station, cycleTime=150))
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("cycleTime", serializer.errors)
+
+
+class MissingValueFieldTests(TestCase):
+    def test_productivity_takes_qualitative_values(self):
+        from django import forms as django_forms
+        from .forms import QualitativeValueField
+        field = QualitativeValueField()
+        self.assertEqual(field.clean("Medium"), 0.5)
+        self.assertEqual(field.clean("high"), 1.0)
+        self.assertEqual(field.clean("0.3"), 0.3)
+        self.assertEqual(field.clean("0.2, 0.8"), [0.2, 0.8])
+        with self.assertRaises(django_forms.ValidationError):
+            field.clean("great")
+
+    def test_missing_productivity_cell_uses_the_qualitative_field(self):
+        from .forms import MissingValuesForm, QualitativeValueField
+        experiment = create_experiment(experimentId=51)
+        with_kpi = create_station(name="With")  # productivity: efficiency
+        without = create_station(name="Without", productivity=[])
+        session = McdaSession.objects.create(role="kam", user=make_user("kam-user"))
+        group = CritGroup.objects.create(session=session, name="Productivity")
+        Criterion.objects.create(session=session, group=group, name="efficiency",
+                                 key="productivity:efficiency", source="kpi", direction="max")
+        alts = []
+        for station in (with_kpi, without):
+            setup = WeldingSetup.objects.create(experiment=experiment, station=station, cycle_time=250,
+                                                scrap_rate=0, recyclability="high")
+            alts.append(DecisionMatrix.objects.create(session=session, name=str(station), setup=setup))
+        form = MissingValuesForm(session)
+        self.assertEqual(list(form.fields), [f"value_{session.criteria.get().pk}_{alts[1].pk}"])
+        self.assertIsInstance(next(iter(form.fields.values())), QualitativeValueField)
+
+
+class PresentationTests(TestCase):
+    def test_header_breaks_before_on(self):
+        from .templatetags.dss_tags import break_before_on
+        self.assertEqual(break_before_on("Setup 1: <b> on Line A"), "Setup 1: &lt;b&gt;<br>on Line A")
+
+    def test_kpi_groups_first_dpp_groups_last(self):
+        sources = [group["entries"][0]["source"] for group in load_catalogue("kam")]
+        self.assertEqual(sources[0], "kpi")
+        self.assertEqual(sources[-1], "dpp")
+        self.assertEqual(sources, sorted(sources, key=["kpi", "lca", "dpp"].index))
+
+    def test_dpp_labels_keep_capitals_and_have_no_model(self):
+        from scripts.make_criteria_catalogue import dpp_entries
+        entries = {e["key"]: e for group in dpp_entries().values() for e in group}
+        self.assertEqual(entries["dpp:ProductModel.taric_code"]["label"], "TARIC code")

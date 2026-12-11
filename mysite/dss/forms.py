@@ -1,5 +1,7 @@
 from django import forms
 from django.forms import inlineformset_factory
+from .catalogue import PRODUCTIVITY_PREFIX, entries_by_key, missing_cells
+from .kpi_calc import qual_to_val
 from .models import McdaSession, Criterion, CritGroup, DecisionMatrix
 
 
@@ -79,6 +81,9 @@ def used_group_names(session: McdaSession) -> list[str]:
     )
 
 
+QUALITATIVE_VALUES = ("low", "medium", "high")
+
+
 class ValueField(forms.Field):
     """A number ("0.5") or an uncertain range ("0.2, 0.8").
     Returns float | [float, float]."""
@@ -110,6 +115,18 @@ class ValueField(forms.Field):
         return value
 
 
+class QualitativeValueField(ValueField):
+    """A ValueField that also takes "low", "medium" or "high", stored as
+    0, 0.5 or 1, as the calculation does with a station's productivity KPIs."""
+    widget = forms.TextInput(attrs={"placeholder": "low, medium, high or a number",
+                                    "list": "qualitative-options"})
+
+    def to_python(self, value):
+        if isinstance(value, str) and value.strip().lower() in QUALITATIVE_VALUES:
+            return float(qual_to_val(value.strip()))
+        return super().to_python(value)
+
+
 # ------------------------------------------------------------------
 # UI step 3: values that the calculation cannot provide
 # ------------------------------------------------------------------
@@ -118,14 +135,13 @@ class MissingValuesForm(forms.Form):
     """One field per (criterion, alternative) pair the user must fill in:
     manual criteria, and quality or productivity parameters that some
     experiments or setups lack. Binary criteria get a yes/no choice."""
-    BINARY_CHOICES = [("", "—"), ("1", "Yes"), ("0", "No")]
+    BINARY_CHOICES = [("", "—"), ("1", "Present"), ("0", "Missing")]
 
     def __init__(self, session: McdaSession, *args, **kwargs):
-        from .catalogue import entries_by_key, missing_cells
         super().__init__(*args, **kwargs)
         self.session = session
         self.alternatives = list(session.alternatives.order_by("pk"))
-        catalogue = entries_by_key(session.user_type, self.alternatives)
+        catalogue = entries_by_key(session.role, self.alternatives)
         rows = {}
         for criterion, alternative in missing_cells(session):
             name = f"value_{criterion.pk}_{alternative.pk}"
@@ -136,6 +152,8 @@ class MissingValuesForm(forms.Form):
                     choices=self.BINARY_CHOICES, label=criterion.name,
                     initial="" if initial is None else str(int(initial)),
                 )
+            elif criterion.key.startswith(PRODUCTIVITY_PREFIX):
+                self.fields[name] = QualitativeValueField(label=criterion.name, initial=initial)
             else:
                 self.fields[name] = ValueField(label=criterion.name, initial=initial)
             row = rows.setdefault(criterion.pk, {"criterion": criterion, "cells": {}})

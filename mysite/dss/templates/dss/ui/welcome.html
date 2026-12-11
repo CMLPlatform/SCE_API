@@ -11,25 +11,25 @@
     </div>
   </div>
 
-  <div class="card mb-4">
-    <div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-3">
-      <div>
-        <div class="text-secondary small">You work as</div>
-        <div class="fs-5 fw-medium">{{ role_name }}</div>
-        <div class="text-secondary small">
-          {% if role == "pd" %}Compare welding experiments and recommend the best for production.
-          {% else %}Compare welding setups (experiment and station) and create digital product passports.{% endif %}
+  {% include "partials/section_header.html" with title="Start a decision" hint="Choose a role to start a decision support session." %}
+  <div class="row g-3 mb-4">
+    <div class="col-md-6">
+      <div class="card h-100">
+        <div class="card-body d-flex flex-column gap-2">
+          <div class="fs-5 fw-medium">{{ roles.pd }}</div>
+          <div class="text-secondary small flex-grow-1">Compare welding experiments and recommend the best for production.</div>
+          <div><a class="btn btn-primary" href="{% url 'dss_ui:pd_select' %}">Select experiments<i class="bi bi-arrow-right" aria-hidden="true"></i></a></div>
         </div>
       </div>
-      <form method="post" class="d-flex gap-2">
-        {% csrf_token %}
-        <button type="submit" name="action" value="switch" class="btn btn-outline-secondary">
-          <i class="bi bi-arrow-left-right" aria-hidden="true"></i>Switch to {{ other_role_name|lower }}
-        </button>
-        <button type="submit" name="action" value="start" class="btn btn-primary">
-          Start: step 1<i class="bi bi-arrow-right" aria-hidden="true"></i>
-        </button>
-      </form>
+    </div>
+    <div class="col-md-6">
+      <div class="card h-100">
+        <div class="card-body d-flex flex-column gap-2">
+          <div class="fs-5 fw-medium">{{ roles.kam }}</div>
+          <div class="text-secondary small flex-grow-1">Compare welding setups (experiment and station) and create digital product passports.</div>
+          <div><a class="btn btn-primary" href="{% url 'dss_ui:stations' %}">Welding stations<i class="bi bi-arrow-right" aria-hidden="true"></i></a></div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -42,7 +42,7 @@
         {% for s in sessions %}
         <tr>
           <td>{{ s.created_at|date:"j M Y, H:i" }}</td>
-          <td>{{ s.get_user_type_display }}</td>
+          <td>{{ s.get_role_display }}</td>
           <td>{{ s.alternatives.count }}</td>
           <td>{{ s.get_status_display }}</td>
           <td class="text-end text-nowrap">

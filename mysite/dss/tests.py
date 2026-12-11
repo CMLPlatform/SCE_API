@@ -496,16 +496,14 @@ class TestBuildSupplyChain(TestCase):
         return make_setup(self.experiment, station, **setup_overrides).as_kpi_input()
 
     def test_builds_weld_station_line_and_input_exchanges(self):
-        chain_id = build_supply_chain(self.validated_data(), self.user)
-
-        line = ProductionLine.objects.get(pk=chain_id)
+        line = build_supply_chain(self.validated_data(), self.user)
         self.assertEqual(line.created_by, self.user)
         self.assertEqual(line.facility.operator.name, "Example Manufacturer GmbH")
         self.assertEqual(line.facility.country, "NL")
         self.assertEqual(line.final_product.model.unit, "pcs")
 
         process = Process.objects.get(production_line=line)
-        self.assertEqual(process.functional_flow, line.final_product)
+        self.assertEqual(process.functional_flow_id, line.final_product_id)
         self.assertAlmostEqual(process.amount, 0.9)
         exchanges = {
             (exchange.product.model.name, exchange.type): exchange
@@ -536,8 +534,8 @@ class TestBuildSupplyChain(TestCase):
             ],
         )
 
-        line_id = build_supply_chain(validated, self.user)
-        process = Process.objects.get(production_line_id=line_id)
+        line = build_supply_chain(validated, self.user)
+        process = Process.objects.get(production_line=line)
         exchanges = {
             exchange.product.model.name: exchange
             for exchange in ProductExchange.objects.filter(
@@ -575,8 +573,7 @@ class TestBuildSupplyChain(TestCase):
             build_supply_chain(self.validated_data())
 
     def test_unknown_operator_is_used_when_missing(self):
-        chain_id = build_supply_chain(self.validated_data({"operator": None}), self.user)
-        line = ProductionLine.objects.get(pk=chain_id)
+        line = build_supply_chain(self.validated_data({"operator": None}), self.user)
         self.assertEqual(line.facility.operator.name, "Unknown company")
 
     def test_welding_setup_endpoint_rejects_anonymous_requests(self):
@@ -748,7 +745,7 @@ def test_calculate_kpis_propagates_unrecognised_unit_error(pd_experiment):
     pd_experiment["consumables"][0]["unit"] = "something/min"
 
     with pytest.raises(RuntimeError, match="Cannot process unit 'something'"):
-        calculate_kpis([pd_experiment], user="pd")
+        calculate_kpis([pd_experiment], role="pd")
 
 
 @pytest.mark.django_db
@@ -757,13 +754,13 @@ class TestCalculateKpis:
         exp2 = dict(pd_experiment, experiment_id=2)
         valid_data = [pd_experiment, exp2]
 
-        session = calculate_kpis(valid_data, user="pd")
+        session = calculate_kpis(valid_data, role="pd")
         rows = DecisionMatrix.objects.filter(session=session)
         assert rows.count() == 2
         assert {row.name for row in rows} == {"Experiment #1", "Experiment #2"}
 
     def test_pd_decision_matrix(self, pd_experiment):
-        session = calculate_kpis([pd_experiment], user="pd")
+        session = calculate_kpis([pd_experiment], role="pd")
 
         names = set(Criterion.objects.filter(session=session).values_list("name", flat=True))
         assert "Tensile strength" in names
@@ -780,7 +777,7 @@ class TestCalculateKpis:
 
     def test_kam_decision_matrix(self, kam_experiment):
         exp2 = dict(kam_experiment, experiment_id=2, scrap_rate=0.2)
-        session = calculate_kpis([kam_experiment, exp2], user="kam")
+        session = calculate_kpis([kam_experiment, exp2], role="kam")
 
         names = set(Criterion.objects.filter(session=session).values_list("name", flat=True))
         assert "Machine saturation" in names

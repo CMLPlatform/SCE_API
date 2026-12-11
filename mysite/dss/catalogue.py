@@ -16,6 +16,8 @@ from pathlib import Path
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models.fields.files import FieldFile
 
+from dpp.models import ProductModel
+
 CATALOGUE_PATH = Path(__file__).resolve().parent / "data" / "criteria_catalogue.json"
 QUALITY_PREFIX = "quality:"
 PRODUCTIVITY_PREFIX = "productivity:"
@@ -76,7 +78,10 @@ def load_catalogue(role: str, alternatives=()) -> list[dict]:
         for entry in entries:
             if role in entry["roles"]:
                 groups.setdefault(name, []).append({**entry, "group": name})
-    return [{"name": name, "entries": entries} for name, entries in groups.items() if entries]
+    # KPI groups (also quality and productivity) first, then LCA, DPP attributes last
+    rank = {"kpi": 0, "manual": 0, "lca": 1, "dpp": 2}
+    ordered = sorted(groups.items(), key=lambda item: rank.get(item[1][0]["source"], 0) if item[1] else 0)
+    return [{"name": name, "entries": entries} for name, entries in ordered if entries]
 
 
 def entries_by_key(role: str, alternatives=()) -> dict[str, dict]:
@@ -95,7 +100,6 @@ def _final_product(line):
     return line.final_product
 
 def _product_model(line):
-    from dpp.models import ProductModel
     return ProductModel.objects.filter(pk=line.final_product_id).first()
 
 def _operator(line):

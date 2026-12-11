@@ -79,6 +79,7 @@ def _thread_main(session_pk: int) -> None:
 
 
 def run_calculation(session_pk: int) -> None:
+    from dpp.lca import DppDataError  # loads Brightway (slow)
     session = McdaSession.objects.get(pk=session_pk)
     try:
         calculate_session(session)
@@ -86,7 +87,6 @@ def run_calculation(session_pk: int) -> None:
         session.error_message = ""
     except Exception as e:
         logger.exception("DSS calculation of session %s failed", session.token)
-        from dpp.lca import DppDataError  # Import here: loads Brightway
         readable = isinstance(e, (CalculationError, DppDataError))
         session.status = McdaSession.Status.FAILED
         session.error_message = str(e) if readable else f"{type(e).__name__}: {e}"
@@ -111,18 +111,20 @@ def _jsonable(value):
 
 def calculate_session(session) -> None:
     """Fill DecisionMatrix.kpis and .values of all alternatives of `session`."""
-    from .lca import build_supply_chain, delete_supply_chain
+    # Import LCA functions: loads Brightway (slow)
+    from .lca import build_supply_chain, delete_supply_chain, supply_chain_lca, welding_process_gwp
 
-    role = session.user_type
+    role = session.role
     alternatives = list(session.alternatives.select_related("experiment", "setup__station", "production_line"))
     criteria = list(session.criteria)
     catalogue = entries_by_key(role, alternatives)
 
     lca_criteria = [c for c in criteria if c.source == "lca"]
-    wanted_keys = {c.key for c in criteria}
-    wants_gwp = {f"kpi:{PROCESS_GWP_KPI}", f"kpi:{PRODUCT_GWP_KPI}"} & wanted_keys
-    run_lca = bool(lca_criteria or wants_gwp) and getattr(settings, "DSS_RUN_LCA", True)
-    needs_chain = role == "kam" or run_lca or any(c.source == "dpp" for c in criteria)
+    needs_chain = (
+        role == "kam"
+        or getattr(settings, "DSS_RUN_LCA", True)
+        or any(c.source == "dpp" for c in criteria)
+    )
     # PD: only global warming; KAM: all indicators (also used for the DPP)
     methods = None if role == "kam" else [GWP_METHOD]
     prefix = f"DSS {str(session.token)[:8]}: "
@@ -141,16 +143,14 @@ def calculate_session(session) -> None:
             _set_progress(session, i, f"{alt.name}: creating the supply chain model")
             if line is not None:
                 delete_supply_chain(line)
-            from dpp.models import ProductionLine
-            line = ProductionLine.objects.get(pk=build_supply_chain(data, session.user, name_prefix=prefix))
+            line = build_supply_chain(data, session.user, name_prefix=prefix)
             alt.production_line = line
 
         scores = {}
-        if run_lca:
+        if lca_criteria or getattr(settings, "DSS_RUN_LCA", True):
             _set_progress(session, i, f"{alt.name}: life cycle assessment (this can take a while)")
             try:
                 with BRIGHTWAY_LOCK:
-                    from .lca import supply_chain_lca, welding_process_gwp
                     scores = supply_chain_lca(line, methods)
                     kpis[PROCESS_GWP_KPI] = welding_process_gwp(line)
                 if role == "kam" and GWP_METHOD in scores:
@@ -194,6 +194,6 @@ def calculate_session(session) -> None:
 
 def delete_session_supply_chains(session) -> None:
     """Remove the supply chains made for a session (not those with a DPP publisher)."""
-    from .lca import delete_supply_chain
+    from .lca import delete_supply_chain  # Import here: loads Brightway (slow)
     for alt in session.alternatives.exclude(production_line=None).select_related("production_line"):
         delete_supply_chain(alt.production_line)

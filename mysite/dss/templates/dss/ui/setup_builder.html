@@ -12,6 +12,7 @@
     </div>
     <div class="page-actions">
       <a class="btn btn-outline-secondary" href="{% url 'dss_ui:stations' %}"><i class="bi bi-gear-wide-connected" aria-hidden="true"></i>Stations</a>
+      <a class="btn btn-outline-secondary" href="{% url 'dss_ui:station_create' %}?next={{ request.get_full_path|urlencode }}" title="Unsaved changes to the setups are lost"><i class="bi bi-plus-lg" aria-hidden="true"></i>New station</a>
     </div>
   </div>
 

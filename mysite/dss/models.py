@@ -215,11 +215,15 @@ class McdaSession(models.Model):
         HARD = "hard"
         SOFT = "soft"
 
+    class Role(models.TextChoices):
+        PD = "pd", "Process developer"
+        KAM = "kam", "Key account manager"
+
     # Random ID used in links, so sessions cannot be found by counting
     token       = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     status      = models.CharField(max_length=11, choices=Status, default=Status.DRAFT)
     created_at  = models.DateTimeField(auto_now_add=True)
-    user_type   = models.CharField(max_length=3, choices={"pd": "Process developer", "kam": "Key account manager"}, null=True)
+    role        = models.CharField(max_length=3, choices=Role, default=Role.PD, help_text="Role of the user in this session")
     user        = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, null=True, blank=True, related_name="mcda_sessions")
     progress    = models.JSONField(default=dict, blank=True)  # {done, total, message, updated}
     error_message = models.TextField(blank=True)
@@ -263,7 +267,7 @@ class McdaSession(models.Model):
         Criterion(session=self, name="Operating costs", group=cost, direction="min").save()
         Criterion(session=self, name="Process energy use", group=sust, direction="min").save()
         Criterion(session=self, name="Process carbon footprint", group=sust, direction="min").save()
-        #TODO: if self.user_type == self.UserType.KAM:
+        #TODO: if self.role == self.Role.KAM:
         # Add more groups and criteria
     
     def has_uncertain_values(self) -> bool:

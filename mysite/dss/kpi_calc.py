@@ -116,14 +116,14 @@ def pd_kpi_input(experiment: dict) -> dict:
     """Complete validated experiment data with default station data."""
     return {**PD_STATION_DEFAULTS, **experiment}
 
-def create_criteria(session: McdaSession, user_type: str="pd"):
+def create_criteria(session: McdaSession, role: str="pd"):
     """Create default groups and criteria"""
     cost = CritGroup.objects.create(session=session, name="Economic")
     sust = CritGroup.objects.create(session=session, name="Sustainability")
     qual = CritGroup.objects.create(session=session, name="Technical quality")
     Criterion.objects.create(session=session, name="Process energy use", group=sust, direction="min")
     Criterion.objects.create(session=session, name="Process carbon footprint", group=sust, direction="min")
-    if user_type == "kam":
+    if role == "kam":
         circ = CritGroup.objects.create(session=session, name="Circularity")
         oper = CritGroup.objects.create(session=session, name="Productivity")
         Criterion.objects.create(session=session, name="Total production costs", group=cost, direction="min")
@@ -137,7 +137,7 @@ def create_criteria(session: McdaSession, user_type: str="pd"):
         Criterion.objects.create(session=session, name="Operating costs", group=cost, direction="min")
     return qual, None
 
-def calculate_experiment_kpis(exp: dict, user_type: str) -> dict:
+def calculate_experiment_kpis(exp: dict, role: str) -> dict:
     """
     Compute the KPI values for a single experiment or alternative.
 
@@ -152,7 +152,7 @@ def calculate_experiment_kpis(exp: dict, user_type: str) -> dict:
             consumables, quality parameters, and for KAM: materials,
             operational efficiency data. For KAM, use
             `WeldingSetup.as_kpi_input()`; for PD, `pd_kpi_input()`.
-        user_type: Either "pd" or "kam". Determines the KPI set.
+        role: Either "pd" or "kam". Determines the KPI set.
 
     Returns:
         dict: KPI name -> value, ready to store as a DecisionMatrix row.
@@ -175,7 +175,7 @@ def calculate_experiment_kpis(exp: dict, user_type: str) -> dict:
                 processing_time * MULTIPLIERS[time_unit]
         consumables_use[cons["name"]] = amount
 
-    if user_type == "kam":
+    if role == "kam":
         cycle_time = exp["cycle_time"]
         yield_rate = 1 - exp["scrap_rate"]
         if yield_rate == 0:
@@ -204,7 +204,7 @@ def calculate_experiment_kpis(exp: dict, user_type: str) -> dict:
     proc_carbon_footprint = consumables_footprint + (
         process_energy_use * lookup("electricity_CO2eq", exp["country"])
     )
-    if user_type == "kam":
+    if role == "kam":
         annual_production = 240 * 16 * 3600 / cycle_time
         operating_costs += exp["maintenance_costs"] / annual_production
         material_costs = sum([
@@ -233,7 +233,7 @@ def calculate_experiment_kpis(exp: dict, user_type: str) -> dict:
     }
     for kpi in exp["quality_parameters"]:
         kpi_dict[kpi["name"]] = kpi["value"]
-    if user_type == "kam":
+    if role == "kam":
         kam_kpis = {
             "Maintenance costs": exp["maintenance_costs"],
             "Scrap rate": exp["scrap_rate"],
@@ -248,9 +248,9 @@ def calculate_experiment_kpis(exp: dict, user_type: str) -> dict:
 
     return kpi_dict
 
-def calculate_kpis(valid_data: list, user: str="pd") -> McdaSession:
+def calculate_kpis(valid_data: list, role: str="pd") -> McdaSession:
     """
-    Calculate the KPIs (criteria) of interest for user (pd or kam)
+    Calculate the KPIs (criteria) of interest for the role (pd or kam)
     and attach these to a new McdaSession.
 
     Creates the session's criteria groups (via `create_criteria`),
@@ -263,7 +263,7 @@ def calculate_kpis(valid_data: list, user: str="pd") -> McdaSession:
             the PD or KAM serializer. All entries are assumed to share
             the same set of quality parameters / operational-efficiency
             criteria as `valid_data[0]`.
-        user: Either "pd" or "kam". Determines which criteria are
+        role: Either "pd" or "kam". Determines which criteria are
             created and which KPIs are calculated per experiment.
 
     Returns:
@@ -271,8 +271,8 @@ def calculate_kpis(valid_data: list, user: str="pd") -> McdaSession:
         and one DecisionMatrix row per experiment attached.
     """
     # Start a session and initiate groups and criteria
-    session = McdaSession.objects.create()
-    quality_group, oper_group = create_criteria(session, user_type=user)
+    session = McdaSession.objects.create(role=role)
+    quality_group, oper_group = create_criteria(session, role=role)
     for kpi in valid_data[0]["quality_parameters"]:
         Criterion.objects.create(
             session=session, name=kpi["name"],
@@ -286,9 +286,9 @@ def calculate_kpis(valid_data: list, user: str="pd") -> McdaSession:
             )
     
     # Extract data from all experiments, compute and store KPIs
-    alternative_prefix = "Experiment #" if user=="pd" else "Welding station #"
+    alternative_prefix = "Experiment #" if role == "pd" else "Welding station #"
     for experiment in valid_data:
-        kpi_dict = calculate_experiment_kpis(experiment, user)
+        kpi_dict = calculate_experiment_kpis(experiment, role)
         name = alternative_prefix + str(experiment["experiment_id"])
         DecisionMatrix.objects.create(
             session=session, name=name, values=kpi_dict

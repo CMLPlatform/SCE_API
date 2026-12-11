@@ -16,8 +16,9 @@ from django.db import transaction
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
-from django.views.generic import ListView, TemplateView
+from django.views.generic import CreateView, ListView, TemplateView
 
 from .catalogue import direction, entries_by_key, is_computable, load_catalogue, missing_cells
 from .forms import MissingValuesForm
@@ -27,11 +28,11 @@ from .models import (
 )
 from .tasks import is_stalled, start_calculation
 from .ui_forms import (
-    DetailsForm, PropertiesForm, PublisherForm, SetupFormSet, StationForm, defaults_for,
+    DetailsForm, PropertiesForm, PublisherForm, SetupFormSet, StationCreateForm, StationForm,
+    defaults_for,
 )
 
-ROLE_KEY = "dss_role"
-ROLES = {"pd": "Process developer", "kam": "Key account manager"}
+ROLES = dict(McdaSession.Role.choices)
 # Criteria selected when a session's criteria are chosen for the first time
 DEFAULT_CRITERIA = {
     "pd": ["kpi:Process energy use", "kpi:Process carbon footprint", "kpi:Operating costs"],
@@ -40,10 +41,6 @@ DEFAULT_CRITERIA = {
             "kpi:Scrap rate", "kpi:Recyclability"],
 }
 DONE = (McdaSession.Status.CALCULATED, McdaSession.Status.COMPLETE)
-
-
-def current_role(request) -> str:
-    return request.session.get(ROLE_KEY, "pd")
 
 
 def get_user_session(request, token) -> McdaSession:
@@ -82,12 +79,15 @@ def steps(session: McdaSession | None, role: str, current: str) -> list[dict]:
 
 
 class UiContextMixin(LoginRequiredMixin):
+    """The role comes from the decision session; pages shown before a session
+    exists (step 1 and the stations) belong to one role, set by `role`."""
     step_key = ""
+    role = None
 
     def ui_context(self, session=None, **kwargs) -> dict:
-        role = session.user_type if session else current_role(self.request)
-        return {"session": session, "role": role, "role_name": ROLES.get(role, role),
-                "ui_steps": steps(session, role, self.step_key), **kwargs}
+        role = session.role if session else self.role
+        return {"session": session, "role": role, "role_name": ROLES.get(role, ""),
+                "ui_steps": steps(session, role, self.step_key) if role else [], **kwargs}
 
 
 # -----------------------------------
@@ -99,28 +99,19 @@ class WelcomeView(UiContextMixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        role = current_role(self.request)
-        context.update({
-            "role": role, "role_name": ROLES[role],
-            "other_role": "kam" if role == "pd" else "pd",
-            "other_role_name": ROLES["kam" if role == "pd" else "pd"],
-            "sessions": McdaSession.objects.filter(user=self.request.user)
-                        .order_by("-created_at")[:10],
-        })
+        context["roles"] = ROLES
+        context["sessions"] = McdaSession.objects.filter(
+            user=self.request.user).order_by("-created_at")[:10]
         return context
 
     def post(self, request):
-        role = current_role(request)
-        if request.POST.get("action") == "switch":
-            request.session[ROLE_KEY] = "kam" if role == "pd" else "pd"
-            messages.info(request, f"You now work as {ROLES[request.session[ROLE_KEY]].lower()}.")
-            return redirect("dss_ui:welcome")
+        """Delete a decision session. (A new decision starts with the links to
+        PD or KAM step 1; that step creates the session, with its role.)"""
         if request.POST.get("action") == "delete":
             session = get_user_session(request, request.POST.get("token"))
             session.delete()
             messages.success(request, "The decision session was deleted.")
-            return redirect("dss_ui:welcome")
-        return redirect("dss_ui:stations" if role == "kam" else "dss_ui:pd_select")
+        return redirect("dss_ui:welcome")
 
 
 # -----------------------------------
@@ -141,6 +132,7 @@ def experiment_groups(experiments) -> list[dict]:
 
 class ExperimentSelectView(UiContextMixin, View):
     step_key = "select"
+    role = McdaSession.Role.PD
     template_name = "dss/ui/experiment_select.html"
 
     def render_page(self, request, session, selected):
@@ -167,7 +159,7 @@ class ExperimentSelectView(UiContextMixin, View):
             )
         with transaction.atomic():
             if session is None:
-                session = McdaSession.objects.create(user=request.user, user_type="pd")
+                session = McdaSession.objects.create(user=request.user, role=self.role)
             session.alternatives.exclude(experiment__in=experiments).delete()
             existing = set(session.alternatives.values_list("experiment_id", flat=True))
             for experiment in experiments:
@@ -192,6 +184,7 @@ def mark_changed(session) -> None:
 
 class StationListView(UiContextMixin, ListView):
     step_key = "stations"
+    role = McdaSession.Role.KAM
     model = WeldStation
     template_name = "dss/ui/station_list.html"
     ordering = ["name", "pk"]
@@ -203,9 +196,38 @@ class StationListView(UiContextMixin, ListView):
             station.edit_form = StationForm(instance=station, prefix=f"st{station.pk}")
             station.editing = edit == str(station.pk)
         context.update(self.ui_context(None))
-        context["role"] = "kam"
-        context["ui_steps"] = steps(None, "kam", self.step_key)
         return context
+
+
+class StationCreateView(UiContextMixin, CreateView):
+    """Add a welding station by hand. Returns to `?next=` (e.g. the setup
+    builder) when that is a page of this site, else to the station list."""
+    step_key = "stations"
+    role = McdaSession.Role.KAM
+    model = WeldStation
+    form_class = StationCreateForm
+    template_name = "dss/ui/station_form.html"
+
+    def next_url(self) -> str | None:
+        url = self.request.POST.get("next") or self.request.GET.get("next")
+        if url and url_has_allowed_host_and_scheme(
+            url, allowed_hosts={self.request.get_host()}, require_https=self.request.is_secure()
+        ):
+            return url
+        return None
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update(self.ui_context(None, verbose_name="welding station", next=self.next_url()))
+        return context
+
+    def get_success_url(self):
+        return self.next_url() or f"{reverse('dss_ui:stations')}#station-{self.object.pk}"
+
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        messages.success(self.request, f"Added welding station '{self.object}'.")
+        return response
 
 
 class StationDuplicateView(LoginRequiredMixin, View):
@@ -239,13 +261,11 @@ class StationEditView(LoginRequiredMixin, View):
 
 class SetupBuilderView(UiContextMixin, View):
     step_key = "select"
+    role = McdaSession.Role.KAM
     template_name = "dss/ui/setup_builder.html"
 
     def render_page(self, request, session, formset):
-        context = self.ui_context(session, formset=formset)
-        context["role"] = "kam"
-        context["ui_steps"] = steps(session, "kam", self.step_key)
-        return render(request, self.template_name, context)
+        return render(request, self.template_name, self.ui_context(session, formset=formset))
 
     def queryset(self, session):
         if session is None:
@@ -268,7 +288,7 @@ class SetupBuilderView(UiContextMixin, View):
             return self.render_page(request, session, formset)
         with transaction.atomic():
             if session is None:
-                session = McdaSession.objects.create(user=request.user, user_type="kam")
+                session = McdaSession.objects.create(user=request.user, role=self.role)
             for form in formset.deleted_forms:
                 if form.instance.pk:
                     session.alternatives.filter(setup=form.instance).delete()
@@ -300,18 +320,18 @@ class CriteriaSelectView(UiContextMixin, View):
         selected = set(session.criteria.values_list("key", flat=True))
         if not session.all_criteria.exists():
             alternatives = list(session.alternatives.select_related("experiment", "setup__station"))
-            selected = set(DEFAULT_CRITERIA[session.user_type]) | {
-                key for key, entry in entries_by_key(session.user_type, alternatives).items()
+            selected = set(DEFAULT_CRITERIA[session.role]) | {
+                key for key, entry in entries_by_key(session.role, alternatives).items()
                 if key.startswith(("quality:", "productivity:"))
             }
         return self.render_page(request, session, selected)
 
     def render_page(self, request, session, selected):
         alternatives = list(session.alternatives.select_related("experiment", "setup__station"))
-        groups = load_catalogue(session.user_type, alternatives)
+        groups = load_catalogue(session.role, alternatives)
         for group in groups:
             for entry in group["entries"]:
-                entry["computable"] = is_computable(entry, session.user_type)
+                entry["computable"] = is_computable(entry, session.role)
                 entry["selected"] = entry["key"] in selected
         context = self.ui_context(session, groups=groups, n_selected=len(selected))
         return render(request, self.template_name, context)
@@ -320,7 +340,7 @@ class CriteriaSelectView(UiContextMixin, View):
         session = get_user_session(request, token)
         keys = request.POST.getlist("criteria")
         alternatives = list(session.alternatives.select_related("experiment", "setup__station"))
-        catalogue = entries_by_key(session.user_type, alternatives)
+        catalogue = entries_by_key(session.role, alternatives)
         keys = [key for key in keys if key in catalogue]
         if not keys:
             messages.error(request, "Select at least one criterion.")
@@ -334,7 +354,7 @@ class CriteriaSelectView(UiContextMixin, View):
 @transaction.atomic
 def sync_criteria(session, entries: list[dict]) -> None:
     """Make the session's criteria and groups match the selected catalogue entries."""
-    role = session.user_type
+    role = session.role
     keep = {entry["key"] for entry in entries}
     session.all_criteria.exclude(key__in=keep).delete()
     existing = set(session.all_criteria.values_list("key", flat=True))
@@ -441,7 +461,7 @@ def matrix_rows(session) -> list[dict]:
     """Performance matrix: one row per criterion, cells coloured from red
     (worst) to green (best) within the row, following its direction."""
     alternatives = list(session.alternatives.order_by("pk"))
-    catalogue = entries_by_key(session.user_type, alternatives)
+    catalogue = entries_by_key(session.role, alternatives)
     rows = []
     for criterion in session.criteria.select_related("group").order_by("group__name", "name"):
         binary = catalogue.get(criterion.key, {}).get("type") == "binary"

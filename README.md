@@ -438,11 +438,11 @@ The Sustainability and Cost Module features a Decision Support System (DSS) that
 The full API description is at `/schema/swagger/`. Example requests for each endpoint are in `mysite/dss/examples/`.
 
 ## User interface
-After logging in, open **Decision support** in the menu (`/dss/app/`). You work as process developer (PD) or key account manager (KAM); the welcome page has a button to switch.
+After logging in, open **Decision support** in the menu (`/dss/app/`). The welcome page starts a decision as process developer (PD) or key account manager (KAM); each decision keeps the role it was started with.
 
 | Step | Process developer | Key account manager |
 | --- | --- | --- |
-| 1 | Select experiments (grouped by weld length and materials) | Copy stations to other locations; build welding setups |
+| 1 | Select experiments (grouped by weld length and materials) | Add stations, or copy them to other locations; build welding setups |
 | 2 | Select criteria from the catalogue | Idem |
 | 3 | Enter the values the calculation cannot provide | Idem |
 | 4 | Calculate KPIs, supply chain model and carbon footprint; performance matrix | Calculate KPIs, supply chain model and full LCA; performance matrix |

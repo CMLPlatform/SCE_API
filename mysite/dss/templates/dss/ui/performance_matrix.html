@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load dss_tags %}
 {% block title %}Step 4: Performance matrix{% endblock %}
 
 {% block content %}
@@ -27,8 +28,8 @@
         <thead>
           <tr>
             <th scope="col">Criterion</th>
-            <th scope="col" class="text-center">Better</th>
-            {% for alternative in alternatives %}<th scope="col" class="num">{{ alternative.name }}</th>{% endfor %}
+            <th scope="col" class="text-center">Target</th>
+            {% for alternative in alternatives %}<th scope="col" class="num">{{ alternative.name|break_before_on }}</th>{% endfor %}
           </tr>
         </thead>
         <tbody>
@@ -39,10 +40,10 @@
           <tr>
             <th scope="row" class="fw-normal">
               {{ row.criterion.name }}{% if row.criterion.unit %} <span class="text-secondary small">({{ row.criterion.unit }})</span>{% endif %}
-              {% if row.criterion.source == "manual" %}<span class="badge rounded-pill text-bg-light border ms-1">entered</span>{% endif %}
+              <!--{% if row.criterion.source == "manual" %}<span class="badge rounded-pill text-bg-light border ms-1">entered</span>{% endif %}-->
             </th>
             <td class="text-center small text-secondary">
-              {% if row.binary %}yes{% elif row.criterion.direction == "min" %}lower{% elif row.criterion.direction == "max" %}higher{% else %}≈ {{ row.criterion.direction }}{% endif %}
+              {% if row.binary %}✓{% elif row.criterion.direction == "min" %}lower{% elif row.criterion.direction == "max" %}higher{% else %}≈ {{ row.criterion.direction }}{% endif %}
             </td>
             {% for cell in row.cells %}
             <td class="num{% if cell.best %} fw-semibold{% endif %}"{% if cell.hue is not None %} style="background-color: hsl({{ cell.hue }}, 65%, 88%)"{% endif %}{% if cell.uncertain %} title="Uncertain: {{ cell.text }}"{% endif %}>

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load dss_tags %}
 {% block title %}Step 3: Missing values{% endblock %}
 
 {% block content %}
@@ -16,13 +17,14 @@
     {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
 
     {% if form.rows %}
+    <datalist id="qualitative-options"><option value="low"><option value="medium"><option value="high"></datalist>
     <div class="table-card mb-4">
       <div class="table-responsive">
         <table class="table table-sce align-middle">
           <thead>
             <tr>
               <th scope="col">Criterion</th>
-              {% for alternative in form.alternatives %}<th scope="col">{{ alternative.name }}</th>{% endfor %}
+              {% for alternative in form.alternatives %}<th scope="col">{{ alternative.name|break_before_on }}</th>{% endfor %}
             </tr>
           </thead>
           <tbody>
@@ -40,7 +42,7 @@
                   {% for value, label in cell.field.choices %}<option value="{{ value }}"{% if cell.value|stringformat:"s" == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
                 </select>
                 {% else %}
-                <input type="text" inputmode="decimal" class="form-control form-control-sm{% if cell.errors %} is-invalid{% endif %}" name="{{ cell.html_name }}" id="{{ cell.id_for_label }}" value="{{ cell.value|default_if_none:'' }}" placeholder="e.g. 0.5 or 0.2, 0.8" aria-label="{{ row.criterion.name }}, {{ forloop.counter }}" style="min-width: 120px" required>
+                <input type="text" class="form-control form-control-sm{% if cell.errors %} is-invalid{% endif %}" name="{{ cell.html_name }}" id="{{ cell.id_for_label }}" value="{{ cell.value|default_if_none:'' }}" placeholder="{{ cell.field.widget.attrs.placeholder }}"{% if cell.field.widget.attrs.list %} list="{{ cell.field.widget.attrs.list }}"{% endif %} aria-label="{{ row.criterion.name }}, {{ forloop.counter }}" style="min-width: 120px" required>
                 {% endif %}
                 {% if cell.errors %}<div class="invalid-feedback">{{ cell.errors|join:", " }}</div>{% endif %}
                 {% else %}<span class="text-secondary small">calculated</span>{% endif %}

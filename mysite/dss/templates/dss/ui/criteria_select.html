@@ -34,7 +34,7 @@
             {% if entry.unit %}<span class="text-secondary small">({{ entry.unit }})</span>{% endif %}
             {% if entry.type == "min" %}<span class="badge rounded-pill text-bg-warning-subtle border text-dark" title="Lower is better">min</span>
             {% elif entry.type == "max" %}<span class="badge rounded-pill text-bg-success-subtle border text-dark" title="Higher is better">max</span>
-            {% elif entry.type == "binary" %}<span class="badge rounded-pill text-bg-info-subtle border text-dark" title="Present (yes) is better">yes/no</span>
+            {% elif entry.type == "binary" %}<span class="badge rounded-pill text-bg-info-subtle border text-dark" title="Present (yes) is better">present?</span>
             {% else %}<span class="badge rounded-pill text-bg-primary-subtle border text-dark" title="Closest to the target is best">target {{ entry.type }}</span>{% endif %}
             {% if entry.computable %}<span class="badge rounded-pill text-bg-light border">calculated</span>{% else %}<span class="badge rounded-pill text-bg-warning">enter</span>{% endif %}
           </label>
