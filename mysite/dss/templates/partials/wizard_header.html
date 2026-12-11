@@ -1,7 +1,19 @@
 {% comment %}
   Partial: wizard_header.html
   Variables: step (1-4), progress (25/50/75/100), title, hint
+  For sessions made in the UI (ui_steps set), shows the UI workflow steps;
+  the MCDA steps 2-4 are then parts of step 5 "Preferences".
 {% endcomment %}
+{% if ui_steps %}
+{% include "partials/ui_stepper.html" %}
+<div class="page-header">
+  <div>
+    <p class="text-secondary small text-uppercase fw-medium mb-1">Step 5 · Preferences, part {{ step|add:"-1" }} of 3</p>
+    <h1 class="page-title">{{ title }}</h1>
+    {% if hint %}<p class="page-subtitle">{{ hint }}</p>{% endif %}
+  </div>
+</div>
+{% else %}
 <div class="mb-4">
   <div class="progress" role="progressbar" aria-label="Wizard progress" aria-valuenow="{{ progress }}" aria-valuemin="0" aria-valuemax="100" style="height: 6px">
     <div class="progress-bar" style="width: {{ progress }}%"></div>
@@ -20,3 +32,4 @@
     {% if hint %}<p class="page-subtitle">{{ hint }}</p>{% endif %}
   </div>
 </div>
+{% endif %}

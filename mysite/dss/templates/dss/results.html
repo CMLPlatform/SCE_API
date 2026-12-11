@@ -2,16 +2,58 @@
 {% block title %}{{ title }}{% endblock %}
 
 {% block content %}
+{% include "partials/ui_stepper.html" %}
 <div class="page-header">
   <div>
     <p class="text-secondary small text-uppercase fw-medium mb-1">Decision support · Analysis complete</p>
     <h1 class="page-title">{{ title }}</h1>
   </div>
   <div class="page-actions">
-    <a class="btn btn-outline-secondary" href="{% url 'wizard' token=session.token step=0 %}"><i class="bi bi-sliders" aria-hidden="true"></i>Change settings</a>
+    <a class="btn btn-outline-secondary" href="{% url 'wizard' token=session.token step=settings_step %}"><i class="bi bi-sliders" aria-hidden="true"></i>Change settings</a>
   </div>
 </div>
 {% include "partials/session_chips.html" %}
+
+{% if alternatives %}
+{% if session.role == "pd" %}
+{% include "partials/section_header.html" with title="Recommend experiments" hint="Recommended experiments are listed first for key account managers when they build welding setups." %}
+{% else %}
+{% include "partials/section_header.html" with title="Create a digital product passport" hint="Create the DPPs for the product of a welding setup. You enter the DPP data in the next step." %}
+{% endif %}
+<div class="table-card mb-5" style="max-width: 720px">
+  <table class="table table-sce">
+    <thead><tr><th scope="col">Alternative</th><th scope="col" class="text-end">Action</th></tr></thead>
+    <tbody>
+      {% for alt in alternatives %}
+      <tr>
+        <td>{{ alt.name }}</td>
+        <td class="text-end">
+          {% if session.role == "pd" and alt.experiment %}
+          <form method="post" action="{% url 'dss_ui:recommend' token=session.token pk=alt.pk %}" class="d-inline">
+            {% csrf_token %}
+            {% if alt.experiment.recommended %}
+            <input type="hidden" name="recommended" value="0">
+            <span class="badge rounded-pill text-bg-success me-2"><i class="bi bi-star-fill" aria-hidden="true"></i> Recommended</span>
+            <button type="submit" class="btn btn-sm btn-outline-secondary">Withdraw</button>
+            {% else %}
+            <input type="hidden" name="recommended" value="1">
+            <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-star" aria-hidden="true"></i>Recommend for KAM</button>
+            {% endif %}
+          </form>
+          {% elif session.role == "kam" %}
+          {% if alt.production_line %}
+          <a class="btn btn-sm btn-primary" href="{% url 'dss_ui:dpp' token=session.token pk=alt.pk %}"><i class="bi bi-qr-code" aria-hidden="true"></i>Create DPP</a>
+          {% else %}
+          <span class="text-secondary small">No supply chain: calculate the matrix again</span>
+          {% endif %}
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
 
 {% if plot_names %}
 {% include "partials/section_header.html" with title="Charts" hint="Right-click a chart to save it." %}

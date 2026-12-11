@@ -13,7 +13,6 @@ from django.core.validators import MinValueValidator, MaxValueValidator, FileExt
 from django.urls import reverse
 from urllib.parse import urlencode
 from django_countries.fields import CountryField
-from . import lca
 
 import logging
 logger = logging.getLogger(__name__)
@@ -233,30 +232,97 @@ class Flow(models.Model):
             return self.produced_by.facility.operator
         except AttributeError:
             return None
-    
-    #TODO: only works for linear supply chains. No infinite loop detection. Fix with Leontief matrix.
+
+    @property
+    def latest_socioecon_evaluation(self):
+        """Most recent socioeconomic SustainabilityEvaluation, or None."""
+        return self.sustainability_evaluation.filter(is_environmental=False).order_by('-assessment_date').first()
+
+    @property
+    def latest_environmental_evaluation(self):
+        """Most recent environmental SustainabilityEvaluation (LCA), or None."""
+        return self.sustainability_evaluation.filter(is_environmental=True).order_by('-assessment_date').first()
+
+    @property
+    def latest_circularity_evaluation(self):
+        """Most recent CircularityEvaluation, or None."""
+        return self.circularity_evaluation.order_by('-assessment_date').first()
+
     def calc_composition(self, main_line):
         """
-        Recursively collect the Composition of components,
-        by searching upstream processes.
-        Returns a dict of {crm_id: country_code}.
+        Calculate the material composition of this product from its supply chain.
+
+        Products made by a Process of `main_line` (foreground) are resolved
+        through their component and waste exchanges. Other products
+        (background) use their stored Composition. The foreground is solved
+        as a Leontief system, to support loops (e.g. recycling):
+
+            C = A·C + B   =>   (I - A)·C = B
+
+        A[i, j]: amount of foreground product j per unit of product i
+        B[i, m]: grams of material m per unit of product i, via background inputs
+        Waste exchanges count negatively.
+        Returns a dict of {Material: grams}.
         """
-        composition = defaultdict(float)
-        
-        # Use known composition for this product, if it comes from background
-        if not hasattr(self, 'produced_by') or self.produced_by.production_line != main_line:
-            if any(bom := self.composition.all()):
-                for entry in bom:
-                    composition[entry.material] = entry.quantity * CONVERSIONS[entry.unit] * 1000
-            return composition
-        
-        # Recurse into components
-        for input in self.produced_by.prod_exchanges.filter(type__in=['prod', 'waste']):
-            component_bom = input.product.calc_composition(main_line)
-            plm = -1 if input.type == 'waste' else 1 # Subtract waste materials
-            for material, value in component_bom.items():
-                composition[material] += input.amount * value * plm
-        return composition
+        def is_foreground(flow):
+            process = getattr(flow, 'produced_by', None)
+            return process is not None and process.production_line_id == main_line.pk
+
+        def background_bom(flow):
+            return {
+                entry.material: entry.quantity * CONVERSIONS[entry.unit] * 1000
+                for entry in flow.composition.select_related('material')
+            }
+
+        if not is_foreground(self):
+            return defaultdict(float, background_bom(self))
+
+        # Collect the foreground products reachable from self (row 0)
+        index = {}   # Flow pk -> row
+        rows = []    # per row: [(input product, signed amount per unit output)]
+        queue = [self]
+        while queue:
+            flow = queue.pop()
+            if flow.pk in index:
+                continue
+            index[flow.pk] = len(rows)
+            process = flow.produced_by
+            exchanges = (process.prod_exchanges
+                         .filter(type__in=['prod', 'waste'])
+                         .select_related('product__produced_by'))
+            inputs = [
+                (ex.product, (-1 if ex.type == 'waste' else 1) * ex.amount / process.amount)
+                for ex in exchanges
+            ]
+            rows.append(inputs)
+            queue.extend(p for p, _ in inputs if p.pk not in index and is_foreground(p))
+
+        # Fill A (foreground inputs) and B (materials from background inputs)
+        n = len(rows)
+        A = np.zeros((n, n))
+        B = defaultdict(lambda: np.zeros(n))   # Material -> column of B
+        boms = {}
+        for i, inputs in enumerate(rows):
+            for product, amount in inputs:
+                if product.pk in index:
+                    A[i, index[product.pk]] += amount
+                    continue
+                if product.pk not in boms:
+                    boms[product.pk] = background_bom(product)
+                for material, grams in boms[product.pk].items():
+                    B[material][i] += amount * grams
+
+        if not B:
+            return defaultdict(float)
+        materials = list(B)
+        try:
+            C = np.linalg.solve(np.eye(n) - A, np.column_stack([B[m] for m in materials]))
+        except np.linalg.LinAlgError as exc:
+            raise ValueError(
+                f"Cannot calculate the composition of {self}: a loop in its "
+                "supply chain consumes as much of a product as it produces."
+            ) from exc
+        return defaultdict(float, zip(materials, C[0]))
 
     def get_composition(self, recalculate=False):
         """Make a Composition table for this product.
@@ -661,7 +727,11 @@ class ProductionLine(models.Model):
         """Check which inputs are not produced anywhere.
         """
         missing = []
-        for input in Flow.objects.filter(exchanged_by__process__in=self.bop.all()):
+        inputs = Flow.objects.filter(
+            exchanged_by__process__in=self.bop.all(),
+            exchanged_by__direction="in",
+        ).distinct()
+        for input in inputs:
             if not (hasattr(input, 'produced_by') or hasattr(input, 'manufacturing_info')):
                 missing.append(str(input))
         if missing:
@@ -674,7 +744,8 @@ class ProductionLine(models.Model):
         """
         processes = self.bop.all()
         inputs = Flow.objects.filter(
-            exchanged_by__process__in=processes
+            exchanged_by__process__in=processes,
+            exchanged_by__direction="in",
         ).exclude(produced_by__in=processes).distinct()
         for prod in inputs:
             if not Transport.objects.filter(production_line=self, product=prod).exists():
@@ -684,6 +755,7 @@ class ProductionLine(models.Model):
         """
         Aggregate all processes in ProductionLine into a ManufacturingProcess.
         """
+        from . import lca  # Import here to avoid circular imports
         ## Collect process, product, and exchange info
         processes = self.bop.all().order_by('id')
 
@@ -724,12 +796,33 @@ class ProductionLine(models.Model):
             A[sup.id] = 0.0
             A.at[sup.functional_flow.id, sup.id] = -sup.amount
 
+        # Waste outputs that nothing produces go to their treatment market.
+        produced = {p.functional_flow_id for p in processes} | {sup.functional_flow_id for sup in suppliers}
+        treatment = {}  # market id: (waste product, waste input per unit of market)
+        for waste in {ex.product for ex in exchanges if ex.type == "waste" and ex.direction == "out"}:
+            if waste.id in produced:
+                continue  # Old style: a (stand-in) process that "supplies" the waste
+            market = lca._find_waste_treatment_market(waste)
+            if market is None:
+                continue  # Reported below as a product without origin
+            waste_in = market.prod_exchanges.get(product=waste, direction="in", type="waste").amount
+            treatment[market.id] = (waste, waste_in)
+            A[market.id] = 0.0
+            A.at[waste.id, market.id] = waste_in
+
         # Label axes for readability
         A.index.name = "product_id"
         A.columns.name = "process_id"
-        
+
         ## Solve system
-        assert len(A) == len(A.index), "Matrix must be square"
+        if A.shape[0] != A.shape[1]:
+            covered = produced | {waste.id for waste, _ in treatment.values()}
+            missing = [str(p) for p in products if p.id not in covered]
+            raise lca.DppDataError(
+                f"Cannot aggregate '{self}': supplier or waste treatment market "
+                f"for {', '.join(missing) or 'some products'}. "
+                f"Add a process that produces each of these, or a treatment market for waste."
+            )
         f = np.zeros(len(A))
         fu_loc = A.index.get_loc(self.final_product.id)
         f[fu_loc] = self.final_product.produced_by.amount  # Functional unit
@@ -759,7 +852,14 @@ class ProductionLine(models.Model):
                 direction='in' if value>=0 else 'out',
                 type=ex_type,
             )
-        
+        # Waste goes out of the aggregated process, like out of the line's processes.
+        # update_or_create: a consumable input above may have generated it already.
+        for market_id, (waste, waste_in) in treatment.items():
+            ProductExchange.objects.update_or_create(
+                process=aggregated, product=waste, direction="out",
+                defaults={"amount": s[market_id] * waste_in, "type": "waste"},
+            )
+
         aggregated.aggregate_biosphere(s.iloc[:len(processes)])
         
         return aggregated
@@ -798,6 +898,32 @@ class BackgroundProcess(ManufacturingProcess):
     tags = models.CharField(max_length=150, blank=True)
     type = models.CharField(max_length=50, blank=True)
 
+    def clean(self):
+        if self.facility:
+            super().clean()
+
+        # Check if database and db_code combination is unique
+        if self.database and self.db_code:
+            if BackgroundProcess.objects.filter(
+                database=self.database, db_code=self.db_code,
+            ).exclude(pk=self.pk).exists():
+                raise ValidationError({
+                    "db_code": f"Already exists in database {self.database}."
+                })
+
+        # Check if (database, name) is unique when db_code is None
+        elif self.database and not self.db_code:
+            if BackgroundProcess.objects.filter(
+                database=self.database, name=self.name
+            ).exclude(pk=self.pk).exists():
+                raise ValidationError({
+                    "name": f"Already exists in database {self.database}."
+                })
+
+    def save(self, *args, **kwargs):
+        self.full_clean()  # This will call clean() and validate the model
+        super().save(*args, **kwargs)
+
     class Meta:
         verbose_name = "Average market process"
         verbose_name_plural = "Average market processes"
@@ -830,6 +956,10 @@ class ProductExchange(Exchange):
     """Represents the input or output of a product by an activity."""
     product = models.ForeignKey(Flow, on_delete=models.CASCADE, related_name='exchanged_by')
     process = models.ForeignKey(Activity, on_delete=models.CASCADE, related_name='prod_exchanges')
+    generated_from = models.OneToOneField(
+        "self", blank=True, null=True, on_delete=models.CASCADE,
+        related_name="generated_waste_exchange",
+    )
     FLOW_TYPES = {
         'prod': 'Component (part of the product)',
         'cons': 'Consumable',
@@ -858,8 +988,135 @@ class ProductExchange(Exchange):
             else:
                 self.type = 'waste'
         
-        self.clean()
-        super().save(*args, **kwargs)
+        previous = None
+        if self.pk:
+            previous = ProductExchange.objects.filter(pk=self.pk).first()
+
+        with transaction.atomic():
+            self.clean()
+            super().save(*args, **kwargs)
+            if self.direction == 'in' and self.type == 'cons':
+                self._ensure_waste_treatment_market()
+            else:
+                generated_waste = ProductExchange.objects.filter(
+                    generated_from=self
+                ).select_related("product").first()
+                if generated_waste:
+                    waste = generated_waste.product
+                    generated_waste.delete()
+                    self._cleanup_waste_treatment_market(waste)
+            # A waste output that the user added goes to a treatment market,
+            # like a generated one. The user's product itself is never deleted.
+            if self.is_manual_waste():
+                self._ensure_treatment_market(self.product)
+            if previous and previous.is_manual_waste() and (
+                previous.product_id != self.product_id or not self.is_manual_waste()
+            ):
+                self._cleanup_waste_treatment_market(previous.product, delete_waste_product=False)
+
+    def is_manual_waste(self) -> bool:
+        """A waste output added by the user (not generated from a consumable)."""
+        return self.direction == "out" and self.type == "waste" and self.generated_from_id is None
+
+    @staticmethod
+    def _ensure_treatment_market(waste) -> "BackgroundProcess":
+        """Get or create the market that takes `waste` as input: a BackgroundProcess
+        with the functional flow 'waste treatment service for <waste>'."""
+        name, unit = waste.model.name, waste.model.unit
+        service, _ = ProductModel.objects.get_or_create(
+            name=f"waste treatment service for {name}", unit=unit,
+        )
+        market, _ = BackgroundProcess.objects.get_or_create(
+            functional_flow=service,
+            defaults={"name": f"market for waste treatment: {name}"},
+        )
+        ProductExchange.objects.get_or_create(
+            process=market, product=waste, direction="in",
+            defaults={"amount": 1, "type": "waste"},
+        )
+        return market
+
+    @staticmethod
+    def _cleanup_waste_treatment_market(waste, delete_waste_product=True):
+        """Remove the treatment market of `waste` when no process outputs the waste
+        anymore. delete_waste_product: it is a generated 'waste X' product, which
+        is deleted too; then the market stays while anything else uses the waste.
+        A manually added waste is the user's product: it is never deleted, and its
+        market only serves waste outputs."""
+        if ProductExchange.objects.filter(
+            product=waste, direction="out", type="waste"
+        ).exists():
+            return
+        market = BackgroundProcess.objects.filter(
+            prod_exchanges__product=waste,
+            prod_exchanges__direction="in",
+            prod_exchanges__type="waste",
+        ).first()
+        if not market:
+            return
+        if delete_waste_product and ProductExchange.objects.filter(product=waste).exclude(
+            process=market
+        ).exists():
+            return
+
+        service_id = market.functional_flow_id
+        market.delete()
+        ProductModel.objects.filter(pk=service_id).delete()
+        if delete_waste_product:
+            SecondaryProduct.objects.filter(pk=waste.pk).delete()
+
+    def _ensure_waste_treatment_market(self):
+        consumable = self.product.model
+        waste, _ = SecondaryProduct.objects.get_or_create(
+            name=f"waste {consumable.name}",
+            unit=consumable.unit,
+            defaults={"is_waste": True},
+        )
+        if not waste.is_waste:
+            waste.is_waste = True
+            waste.save(update_fields=["is_waste"])
+
+        self._ensure_treatment_market(waste)
+        generated_waste = ProductExchange.objects.filter(
+            generated_from=self
+        ).select_related("product").first()
+        if generated_waste:
+            old_waste = generated_waste.product
+            generated_waste.process = self.process
+            generated_waste.product = waste
+            generated_waste.amount = self.amount
+            generated_waste.direction = "out"
+            generated_waste.type = "waste"
+            generated_waste.save(
+                update_fields=["process", "product", "amount", "direction", "type"]
+            )
+            if old_waste.pk != waste.pk:
+                self._cleanup_waste_treatment_market(old_waste)
+        else:
+            ProductExchange.objects.update_or_create(
+                process=self.process,
+                product=waste,
+                direction="out",
+                defaults={
+                    "amount": self.amount,
+                    "type": "waste",
+                    "generated_from": self,
+                },
+            )
+
+    def delete(self, *args, **kwargs):
+        generated_waste = ProductExchange.objects.filter(
+            generated_from=self
+        ).select_related("product").first()
+        waste = generated_waste.product if generated_waste else None
+        manual_waste = self.product if self.is_manual_waste() else None
+        with transaction.atomic():
+            result = super().delete(*args, **kwargs)
+            if waste:
+                self._cleanup_waste_treatment_market(waste)
+            if manual_waste:
+                self._cleanup_waste_treatment_market(manual_waste, delete_waste_product=False)
+        return result
 
     def __str__(self):
         return f"{self.direction}: {self.amount} {self.product.model.unit} {self.product}"
@@ -1372,6 +1629,7 @@ class Publisher(models.Model):
             list[dict]: One dict per problem, with keys 'message' (str) and
             'fixes' (list of (label, url) tuples). An empty list means no problems.
         """
+        from . import lca  # Import here to avoid circular imports
         pl = self.production_line
         fp = pl.final_product
         back = reverse('dpp:publisher_detail', args=[self.pk])
@@ -1390,7 +1648,7 @@ class Publisher(models.Model):
                            f"Add that process, or set '{fp}' as the main output of the last process.")
             issues.append({'message': message, 'fixes': [
                 ("Add the final process", link('process_add', production_line=pl.pk, functional_flow=fp.pk)),
-                ("Open the production line", reverse('dpp:production_line_detail', args=[pl.pk])),
+                ("Open the production line", reverse('dpp:productionline_detail', args=[pl.pk])),
             ]})
 
         inputs = Flow.objects.filter(exchanged_by__process__in=processes).distinct()
@@ -1464,6 +1722,8 @@ class Publisher(models.Model):
         Returns:
             bool: Whether an error was encountered or not
         """
+        from . import lca  # Import here to avoid circular imports
+        
         self.error_message = ""
         if self.status + 1 < start_step:
             start_step = self.status + 1
@@ -1503,8 +1763,12 @@ class Publisher(models.Model):
                 self.status = 4
                 self.save()
             
-            # Step 5: LCA
-            if start_step <= 5:
+            # Step 5: LCA. Skipped if a complete LCA was made today
+            # (e.g. by the decision support tool) and the user did not ask
+            # to start at this step.
+            if start_step < 5 and lca.has_recent_lca(pl.final_product):
+                pass
+            elif start_step <= 5:
                 result = lca.create_supply_chain_lca(pl.final_product)
                 self.status = 5
                 self.save()

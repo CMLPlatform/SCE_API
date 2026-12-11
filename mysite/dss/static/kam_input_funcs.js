@@ -103,14 +103,14 @@ function createPanel(idx, v) {
       ${num('filler', 'Aluminium filler wire', 'kg/h', {step: 0.01})}
     </div>
 
-    ${section('Quality parameters', 'Targets: porosity → lowest, tensile strength → highest, weld depth → 1.5 mm.')}
+    ${section('Experiment test results', 'Targets: porosity → lowest, tensile strength → highest, weld depth → 1.5 mm.')}
     <div class="row g-3">
       ${num('porosity', 'Porosity', '%', {step: 0.1})}
       ${num('tensile', 'Tensile strength', 'MPa', {step: 1})}
       ${num('weldDepth', 'Weld depth', 'mm', {step: 0.1})}
     </div>
 
-    ${section('Productivity', 'Targets: automation → highest; specialisation, monitoring time, lead time and saturation → lowest.')}
+    ${section('Productivity of the welding station or welding setup', 'Targets: automation → highest; specialisation, monitoring time, lead time and saturation → lowest.')}
     <div class="row g-3">
       ${sel('automation', 'Automation level', '', QUALITY_OPTIONS)}
       ${sel('specialisation', 'Operator specialisation', '', QUALITY_OPTIONS)}
@@ -186,45 +186,87 @@ document.getElementById('add-tab-btn').addEventListener('click', () => addStatio
 // Request body, in the format of the platform
 // ─────────────────────────────────────────────────────────────────────────────
 
-function buildPayload() {
-  return Array.from(panels.querySelectorAll('.tab-panel')).map(panel => {
-    const g  = (f) => panel.querySelector(`[data-field="${f}"]`)?.value ?? '';
-    const gf = (f) => parseFloat(g(f)) || 0;
-    const gi = (f) => parseInt(g(f)) || 0;
+// Field readers for one panel
+function panelReaders(panel) {
+  const g  = (f) => panel.querySelector(`[data-field="${f}"]`)?.value ?? '';
+  const gf = (f) => parseFloat(g(f)) || 0;
+  const gi = (f) => parseInt(g(f))   || 0;
+  return { g, gf, gi };
+}
 
-    const consumables = [
-      { name: 'Nitrogen', flowRate: gf('nitrogen'), unit: 'm3/h' },
-      { name: 'Argon', flowRate: gf('argon'), unit: 'm3/h' },
-      { name: 'Aluminium filler wire', flowRate: gf('filler'), unit: 'kg/h' },
-    ].filter(c => c.flowRate > 0);
+function buildExperiment(panel) {
+  const { g, gf, gi } = panelReaders(panel);
+  return {
+    experimentId:          gi('experimentId'),
+    weldLength:            gf('weldLength'),
+    weldSpeed:             gf('weldSpeed'),
+    country:               g('country'),
+    laserPowerkW:          gf('laserPower'),
+    consumables: [
+      { name: 'Nitrogen',                flowRate: gf('nitrogen'),  unit: 'm3/h'},
+      { name: 'Argon',                   flowRate: gf('argon'),     unit: 'm3/h'},
+      { name: 'Aluminium (filler wire)', flowRate: gf('aluminium'), unit: 'kg/h'},
+    ],
+    materials: [{ name: 'Stainless steel', weight: gf('materialWeight') }],
+    qualityParameters: [
+      { name: 'Porosity',         value: gf('porosity'),  target: 'min' },
+      { name: 'Tensile strength', value: gf('tensile'),   target: 'max' },
+      { name: 'Weld depth',       value: gf('weldDepth'), target: 1.5 },
+    ],
+  };
+}
 
-    return {
-      experimentId: gi('experimentId'),
-      weldLength: gf('weldLength'),
-      weldSpeed: gf('weldSpeed'),
-      country: g('country'),
-      laserPowerkW: gf('laserPower'),
-      weldingStationPowerkW: gf('stationPower'),
-      consumables,
-      qualityParameters: [
-        { name: 'Porosity', value: gf('porosity'), target: 'min' },
-        { name: 'Tensile strength', value: gf('tensile'), target: 'max' },
-        { name: 'Weld depth', value: gf('weldDepth'), target: 1.5 },
-      ],
-      maintenanceCosts: gf('maintenanceCosts'),
-      cycleTime: gf('cycleTime'),
-      scrapRate: gf('scrapRate'),
-      recyclability: g('recyclability'),
-      materials: [{ name: g('material'), weight: gf('materialWeight') }],
-      productivity: [
-        { name: 'Process automation level', value: g('automation'), target: 'max' },
-        { name: 'Operator specialisation level', value: g('specialisation'), target: 'min' },
-        { name: 'Process monitoring', value: gf('monitoring'), target: 'min' },
-        { name: 'Production lead time', value: gf('leadTime'), target: 'min' },
-        { name: 'Machine saturation', value: gf('saturation'), target: 'min' },
-      ],
-    };
+function buildStation(panel) {
+  // laserEfficiency and nOperators are left out: the API defaults apply
+  const { g, gf, gi } = panelReaders(panel);
+  return {
+    maxPowerkW:            gf('maxPower'),
+    weldingStationPowerkW: gf('stationPower'),
+    maintenanceCosts:      gf('maintenanceCosts'),
+    productivity: [
+      { name: 'Process automation level', value: g('automation'), target: 'max' },
+      { name: 'Operator specialisation level', value: g('specialisation'), target: 'min' },
+      { name: 'Process monitoring', value: gi('monitoring'), target: 'min' },
+      { name: 'Production lead time', value: gi('leadTime'), target: 'min' },
+      { name: 'Machine saturation', value: gf('saturation'), target: 'min' },
+    ],
+  };
+}
+
+// Operation data of the experiment + station combination
+function buildSetup(panel, experimentId, stationId) {
+  const { g, gf } = panelReaders(panel);
+  return {
+    experiment:    experimentId,
+    station:       stationId,
+    cycleTime:     gf('cycleTime'),
+    scrapRate:     gf('scrapRate'),
+    recyclability: g('recyclability'),
+  };
+}
+
+// POST JSON; returns {resp, data}
+async function postJson(url, payload, csrf) {
+  const resp = await fetch(url, {
+    method:  'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
+    body:    JSON.stringify(payload),
   });
+  return { resp, data: await resp.json() };
+}
+
+// Store experiment and station of each panel, then compare the setups.
+// Stops at the first failing request and returns that response.
+async function submitSetups(csrf) {
+  const setups = [];
+  for (const panel of panels.querySelectorAll('.tab-panel')) {
+    const exp = await postJson('/dss/experiment/create/', buildExperiment(panel), csrf);
+    if (!exp.resp.ok) return exp;
+    const station = await postJson('/dss/welding-station/create/', buildStation(panel), csrf);
+    if (!station.resp.ok) return station;
+    setups.push(buildSetup(panel, exp.data.experimentId, station.data.id));
+  }
+  return postJson('/dss/welding-stations/', setups, csrf);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -249,20 +291,12 @@ document.getElementById('submit-btn').addEventListener('click', async () => {
 
   const csrf = document.querySelector('[name=csrfmiddlewaretoken]')?.value ?? '';
   try {
-    const resp = await fetch('/dss/welding-stations/', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
-      body: JSON.stringify(buildPayload()),
-    });
-    const text = await resp.text();
-    let data;
-    try { data = JSON.parse(text); } catch { data = text.slice(0, 2000); }
-
+    const { resp, data } = await submitSetups(csrf);
     lbl.className = `badge rounded-pill ${resp.ok ? 'text-bg-success' : 'text-bg-danger'}`;
     lbl.textContent = `${resp.status} ${resp.statusText}`;
     body.textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
     if (resp.ok && data.session_id) {
-      link.href = `/dss/${data.session_id}/step/0/`;
+      link.href = `/dss/${data.session_id}/step/1/`;
       link.classList.remove('d-none');
     }
   } catch (err) {

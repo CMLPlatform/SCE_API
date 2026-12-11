@@ -1,21 +1,68 @@
 {% extends "base.html" %}
-{% block title %}Step 2: Analysis setup{% endblock %}
+{% block title %}Step 1: KPI selection{% endblock %}
 
 {% block content %}
 <div style="max-width: 880px">
-  {% include "partials/wizard_header.html" with step=2 progress=50 title="Analysis setup" hint="These four choices decide which settings you get in the next step." %}
+  {% include "partials/wizard_header.html" with step=1 progress=25 title="KPI selection" hint="Select which KPIs to use as decision criteria." %}
 
   <form method="post" novalidate>
     {% csrf_token %}
     {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
 
-    {% include "partials/radio_group.html" with field=form.weight_mode label="Weight mode" options=weight_mode_options %}
-    {% include "partials/radio_group.html" with field=form.scenario label="Weight constraints" options=scenario_options %}
-    {% include "partials/radio_group.html" with field=form.method label="Preference model" options=method_options %}
-    {% include "partials/radio_group.html" with field=form.veto_type label="Veto type" options=veto_type_options %}
+    <div class="row g-3 mb-4">
+      {% for group in groups %}
+      <div class="col-md-6">
+        <fieldset class="card h-100">
+          <legend class="card-header fs-6 m-0 w-100">{{ group.name }}</legend>
+          <div class="card-body">
+            {% for criterion in group.criteria.all %}
+            {% with field=criterion.field %}
+            <div class="form-check mb-1">
+              <input class="form-check-input" type="checkbox" name="{{ field.html_name }}" id="{{ field.id_for_label }}"{% if field.value %} checked{% endif %}>
+              <label class="form-check-label" for="{{ field.id_for_label }}">{{ criterion.name }}</label>
+            </div>
+            {% endwith %}
+            {% empty %}
+            <p class="text-secondary mb-0">No KPIs in this group.</p>
+            {% endfor %}
+          </div>
+        </fieldset>
+      </div>
+      {% endfor %}
+    </div>
 
-    {% url 'wizard' token=session.token step=0 as back_url %}
-    {% include "partials/wizard_nav.html" with back_url=back_url %}
+    {% if form.value_rows %}
+    {% include "partials/section_header.html" with title="Missing values" hint="Fill in the values that the platform did not send (for the selected KPIs)." %}
+    <div class="table-card mb-4">
+      <div class="table-responsive">
+        <table class="table table-sce">
+          <thead>
+            <tr>
+              <th scope="col">KPI</th>
+              {% for alternative in form.alternatives %}<th scope="col">{{ alternative.name }}</th>{% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in form.value_rows %}
+            <tr>
+              <th scope="row" class="fw-normal">{{ row.criterion.name }}</th>
+              {% for cell in row.cells %}
+              <td>
+                {% if cell %}
+                <input type="number" step="any" class="form-control form-control-sm{% if cell.errors %} is-invalid{% endif %}" name="{{ cell.html_name }}" id="{{ cell.id_for_label }}" value="{{ cell.value|default_if_none:'' }}" aria-label="{{ row.criterion.name }}, {{ forloop.counter }}" style="min-width: 110px">
+                {% if cell.errors %}<div class="invalid-feedback">{{ cell.errors|join:", " }}</div>{% endif %}
+                {% else %}<span class="text-secondary">given</span>{% endif %}
+              </td>
+              {% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
+    {% include "partials/wizard_nav.html" %}
   </form>
 </div>
 {% endblock %}

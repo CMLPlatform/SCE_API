@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% load dss_tags %}
+{% block title %}Welding stations{% endblock %}
+
+{% block content %}
+<div style="max-width: 1080px">
+  {% include "partials/ui_stepper.html" %}
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">Welding stations</h1>
+      <p class="page-subtitle">Copy a station to compare it at another location: the location sets the wages and the electricity price and mix.</p>
+    </div>
+    <div class="page-actions">
+      <a class="btn btn-outline-secondary" href="{% url 'dss_ui:station_create' %}"><i class="bi bi-plus-lg" aria-hidden="true"></i>New station</a>
+      <a class="btn btn-primary" href="{% url 'dss_ui:kam_setups' %}">Build welding setups<i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+    </div>
+  </div>
+
+  <div class="table-card mb-4">
+    <div class="table-responsive">
+      <table class="table table-sce align-middle">
+        <thead>
+          <tr>
+            <th scope="col">Name</th>
+            <th scope="col">Location</th>
+            <th scope="col">Operator</th>
+            <th scope="col" class="num">Max. power (kW)</th>
+            <th scope="col" class="num">Station power (kW)</th>
+            <th scope="col" class="num">Operators</th>
+            <th scope="col" class="text-end">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for station in object_list %}
+          <tr id="station-{{ station.pk }}"{% if station.editing %} class="table-active"{% endif %}>
+            {% if station.editing %}
+            <td colspan="6">
+              <form method="post" action="{% url 'dss_ui:station_edit' pk=station.pk %}" id="edit-{{ station.pk }}" class="d-flex flex-wrap align-items-end gap-2">
+                {% csrf_token %}
+                {% for field in station.edit_form %}
+                <div style="width: {% if field.name == 'name' or field.name == 'country' %}190px{% else %}130px{% endif %}">
+                  <label class="form-label small text-secondary mb-0" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                  {{ field|bs_field }}
+                  {% for error in field.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
+                </div>
+                {% endfor %}
+              </form>
+              <div class="form-text">Operator: {{ station.operator|default:"unknown" }}{% if station.operator.country %} ({{ station.operator.country.name }}){% endif %}. Without a location, the experiment's country is used.</div>
+            </td>
+            {% else %}
+            <td>{{ station }}</td>
+            <td>{% if station.country %}{{ station.country.name }}{% else %}<span class="text-secondary">experiment country</span>{% endif %}</td>
+            <td>{{ station.operator|default:"–" }}</td>
+            <td class="num">{{ station.max_power_kw|floatformat:"-2" }}</td>
+            <td class="num">{{ station.welding_station_power_kw|floatformat:"-2" }}</td>
+            <td class="num">{{ station.n_operators }}</td>
+            {% endif %}
+            <td class="text-end text-nowrap">
+              {% if station.editing %}
+              <button type="submit" form="edit-{{ station.pk }}" class="btn btn-sm btn-primary">Save</button>
+              <a class="btn btn-sm btn-outline-secondary" href="{% url 'dss_ui:stations' %}#station-{{ station.pk }}">Cancel</a>
+              {% else %}
+              <a class="btn btn-sm btn-outline-secondary" href="?edit={{ station.pk }}#station-{{ station.pk }}"><i class="bi bi-pencil" aria-hidden="true"></i>Edit</a>
+              <form method="post" action="{% url 'dss_ui:station_duplicate' pk=station.pk %}" class="d-inline">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-outline-secondary"><i class="bi bi-copy" aria-hidden="true"></i>Copy</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="7" class="text-secondary">No welding stations yet. <a href="{% url 'dss_ui:station_create' %}">Add one</a>, or add them through the API or the import script (<code>python manage.py runscript welding_imports</code>).</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,49 @@
+[
+  {
+    "maxPowerkW": 8,
+    "laserEfficiency": 34,
+    "weldingStationPowerkW": 8.5,
+    "nOperators": 3,
+    "maintenanceCosts": 26.4,
+    "capex": 1036000,
+    "manufacturer": {
+      "name": "Example Manufacturer GmbH",
+      "country": "DE",
+      "address": "Industrieweg 1",
+      "website": "https://www.example.com",
+      "vat_number": "DE812345678",
+      "legal_documents": {}
+    },
+    "productivity": [
+      {
+        "name": "Process automation level",
+        "value": "medium",
+        "target": "max"
+      },
+      {
+        "name": "Machine saturation",
+        "value": 0.7,
+        "target": "max"
+      }
+    ]
+  },
+  {
+    "maxPowerkW": 10,
+    "laserEfficiency": 40,
+    "weldingStationPowerkW": 6,
+    "nOperators": 2,
+    "maintenanceCosts": 30,
+    "productivity": [
+      {
+        "name": "Process automation level",
+        "value": "high",
+        "target": "max"
+      },
+      {
+        "name": "Machine saturation",
+        "value": 0.6,
+        "target": "max"
+      }
+    ]
+  }
+]

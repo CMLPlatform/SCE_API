@@ -2,22 +2,61 @@ import logging
 import pytest
 from unittest.mock import patch
 
+import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 
+from django.contrib.auth.models import User
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.test import TestCase
 from django.urls import reverse
 from rest_framework.test import APITestCase, APIClient
 from rest_framework import status
 
-from .models import DecisionMatrix, Criterion
-from .mcda import McdaConfig, WeightConstraints, mcda
-from .serializers import WeldStationSerializer
-from .views import lookup, calculate_experiment_kpis, calculate_kpis
+from dpp.models import (
+    Company,
+    Facility,
+    Process,
+    ProductExchange,
+    ProductModel,
+    ProductionLine,
+    Transport,
+)
+from .models import (
+    CritGroup, DecisionMatrix, Criterion, McdaSession,
+    Experiment, WeldStation, WeldingSetup,
+)
+from .lca import build_supply_chain
+from .mcda import (
+    McdaConfig,
+    WeightConstraints,
+    has_uncertain_performances,
+    mcda,
+    sample_performance_matrix,
+    set_fixed_weights,
+)
+from .serializers import (
+    ExperimentSerializer,
+    McdaRequestSerializer,
+    SupplyChainRequestSerializer,
+    WeldingSetupSerializer,
+    WeldStationSerializer,
+)
+from .kpi_calc import lookup, calculate_experiment_kpis, calculate_kpis
+from mysite.utils import UncertainValue
 
 logger = logging.getLogger(__name__)
 logger.setLevel('DEBUG')
 logging.getLogger('django.db.backends').setLevel(logging.WARNING)
+
+
+def uncertain_mapping(values):
+    return {
+        key: value if isinstance(value, UncertainValue)
+        else UncertainValue(*value) if isinstance(value, (tuple, list))
+        else UncertainValue(value)
+        for key, value in values.items()
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -27,14 +66,14 @@ logging.getLogger('django.db.backends').setLevel(logging.WARNING)
 @pytest.fixture
 def material_data_df():
     return pd.DataFrame(
-        {"price": [10.0, 5.0], "CO2eq": [2.0, 1.0]},
-        index=pd.Index(["Argon", "Steel"], name="material"),
+        {"price": [10.0, 5.0, 5.0], "CO2eq": [2.0, 1.0, 1.0]},
+        index=pd.Index(["Argon", "Steel", "Steel sheets"], name="material"),
     )
 
 @pytest.fixture(autouse=True)
 def patched_material_data(material_data_df):
     """Auto-applied so every test sees a controlled material_data table."""
-    with patch("dss.views.material_data", material_data_df):
+    with patch("dss.kpi_calc.material_data", material_data_df):
         yield material_data_df
 
 @pytest.fixture
@@ -51,22 +90,24 @@ def country_data_df():
 @pytest.fixture(autouse=True)
 def patched_country_data(country_data_df):
     """Auto-applied so every test sees a controlled country_data table."""
-    with patch("dss.views.country_data", country_data_df):
+    with patch("dss.kpi_calc.country_data", country_data_df):
         yield country_data_df
 
 @pytest.fixture
 def pd_experiment():
     return {
-        "experimentId": 1,
+        "experiment_id": 1,
         "country": "NL",
-        "weldLength": 600,
-        "weldSpeed": 3.0,
-        "laserPowerkW": 5.0,
-        "weldingStationPowerkW": 1.0,
+        "weld_length": 600,
+        "weld_speed": 3.0,
+        "laser_power_kw": 5.0,
+        "laser_efficiency": 100,
+        "welding_station_power_kw": 1.0,
+        "n_operators": 3,
         "consumables": [
-            {"name": "Argon", "unit": "L/min", "flowRate": 10.0},
+            {"name": "Argon", "unit": "L/min", "flow_rate": 10.0},
         ],
-        "qualityParameters": [
+        "quality_parameters": [
             {"name": "Tensile strength", "value": 450, "target": "max"},
         ],
     }
@@ -75,10 +116,11 @@ def pd_experiment():
 def kam_experiment(pd_experiment):
     exp = pd_experiment
     exp.update({
-        "cycleTime": 250.0,
-        "scrapRate": 0.1,
-        "maintenanceCosts": 1000.0,
+        "cycle_time": 250.0,
+        "scrap_rate": 0.1,
+        "maintenance_costs": 1000.0,
         "recyclability": 0.8,
+        "capex": 1000000,
         "materials": [
             {"name": "Steel", "weight": 4.0},
         ],
@@ -88,6 +130,65 @@ def kam_experiment(pd_experiment):
         ],
     })
     return exp
+
+
+# API payloads (camelCase) for experiments and weld stations
+TEST_EXPERIMENT = {
+    "experimentId": 402,
+    "weldLength": 600,
+    "weldSpeed": 3,
+    "country": "NL",
+    "laserPowerkW": 5,
+    "consumables": [
+        {"name": "Argon", "flowRate": 10, "unit": "L/min", "transport_km": 100},
+    ],
+    "materials": [
+        {"name": "Steel sheets", "weight": 4, "transport_km": 200},
+    ],
+    "qualityParameters": [
+        {"name": "strength", "value": 10, "target": "max"},
+    ],
+}
+
+TEST_STATION = {
+    "maxPowerkW": 8,
+    "weldingStationPowerkW": 1,
+    "maintenanceCosts": 100,
+    "recyclability": "high",
+    "productivity": [
+        {"name": "efficiency", "value": "high", "target": "max"},
+    ],
+    "operator": {
+        "name": "Example Manufacturer GmbH",
+        "country": "DE",
+        "address": "Industrieweg 1",
+        "website": "https://example.com",
+        "vat_number": "DE812345678",
+        "legal_documents": {},
+    },
+}
+
+def create_experiment(**overrides) -> Experiment:
+    serializer = ExperimentSerializer(data={**TEST_EXPERIMENT, **overrides})
+    serializer.is_valid(raise_exception=True)
+    return serializer.save()
+
+def create_station(**overrides) -> WeldStation:
+    serializer = WeldStationSerializer(data={**TEST_STATION, **overrides})
+    serializer.is_valid(raise_exception=True)
+    return serializer.save()
+
+# Operation data of a welding setup (API payload)
+TEST_SETUP = {"cycleTime": 250, "scrapRate": 0.1, "recyclability": "high"}
+
+def setup_payload(experiment, station, **overrides) -> dict:
+    return {"experiment": experiment.pk, "station": station.pk,
+            **TEST_SETUP, **overrides}
+
+def make_setup(experiment, station, **overrides) -> WeldingSetup:
+    """Unsaved WeldingSetup with the TEST_SETUP data (snake_case fields)."""
+    fields = {"cycle_time": 250, "scrap_rate": 0.1, **overrides}
+    return WeldingSetup(experiment=experiment, station=station, **fields)
 
 
 class TestLookup:
@@ -106,40 +207,452 @@ class TestLookup:
 # ---------------------------------------------------------------------------
 class TestSerializers(TestCase):
 
-    def test_weld_station_serializer(self):
-        input = {
-            "experimentId": 402,
-            "weldLength": 1300,
-            "weldSpeed": 100,
-            "country": "NL",
-            "laserPowerkW": 50,
-            "weldingStationPowerkW": 8.5,
-            "maintenanceCosts": 26.40,
-            "cycleTime": 21,
-            "scrapRate": 0.05,
-            "recyclability": "high",
-            "consumables": [
-                {"name": "gold", "flowRate": 5.5, "unit": "g/h"},
-                {"name": "oil", "flowRate": 1, "unit": "ml/min"},
-            ],
-            "qualityParameters": [
-                {"name": "cost", "value": 200, "target": "min"},
-                {"name": "depth", "value": 5, "target": 3.9},
-            ],
-            "materials": [{"name": "steel", "weight": 3}],
-            "productivity": [
-                {"name": "expertise", "value": "medium", "target": "max"},
-            ],
+    SUPPLY_CHAIN_BASE = {
+        "weldLength": 600,
+        "weldSpeed": 3,
+        "country": "NL",
+        "laserPowerkW": 5,
+        "weldingStationPowerkW": 1,
+        "materials": [
+            {"name": "Steel sheets", "weight": 4, "transport_km": 200},
+        ],
+        "consumables": [
+            {"name": "Argon", "flowRate": 10, "unit": "L/min", "transport_km": 100},
+        ],
+    }
+
+    def supply_chain_payload(self, **overrides):
+        return {**self.SUPPLY_CHAIN_BASE, **overrides}
+
+    def test_supply_chain_process_lists(self):
+        serializer = SupplyChainRequestSerializer(data=self.supply_chain_payload(
+            preprocesses=[{"name": "alkaline_degreasing", "time": 12.5}],
+            postprocesses=[{"name": "pickling", "time": 8}],
+        ))
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertEqual(
+            serializer.validated_data["preprocesses"],
+            [{"name": "alkaline_degreasing", "time": UncertainValue(12.5)}],
+        )
+        self.assertEqual(
+            serializer.validated_data["postprocesses"],
+            [{"name": "pickling", "time": UncertainValue(8)}],
+        )
+
+    def test_supply_chain_process_fields_are_validated(self):
+        for process in ({"name": "unknown_process", "time": 12},
+                        {"name": "pickling", "time": [30, 10]},
+                        {"name": "pickling", "time": -1}):
+            with self.subTest(process=process):
+                serializer = SupplyChainRequestSerializer(data=self.supply_chain_payload(
+                    preprocesses=[process],
+                ))
+                self.assertFalse(serializer.is_valid())
+
+    def test_supply_chain_process_time_accepts_ranges(self):
+        serializer = SupplyChainRequestSerializer(data=self.supply_chain_payload(
+            preprocesses=[{"name": "pickling", "time": [10, 30]}],
+        ))
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertEqual(
+            serializer.validated_data["preprocesses"][0]["time"],
+            UncertainValue(10, 30),
+        )
+
+    def test_supply_chain_process_lists_default_to_empty(self):
+        serializer = SupplyChainRequestSerializer(data=self.supply_chain_payload())
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertEqual(serializer.validated_data["preprocesses"], [])
+        self.assertEqual(serializer.validated_data["postprocesses"], [])
+
+    def test_decision_matrix_scalars_are_normalized_to_uncertain_values(self):
+        serializer = McdaRequestSerializer(data={
+            "decision_matrix": {"a": {"criterion": 1}, "b": {"criterion": [2, 4]}},
+            "directions": {"criterion": "max"},
+            "scenario": "deterministic",
+            "method": "promethee_like",
+            "weight_mode": "equal",
+            "groups": {"group": ["criterion"]},
+            "group_weights": {"group": 1},
+        })
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertEqual(
+            serializer.validated_data["decision_matrix"]["a"]["criterion"],
+            UncertainValue(1),
+        )
+        self.assertEqual(
+            serializer.validated_data["decision_matrix"]["b"]["criterion"],
+            UncertainValue(2, 4),
+        )
+
+    def test_promethee_requires_pair_thresholds(self):
+        serializer = McdaRequestSerializer(data={
+            "decision_matrix": {"a": {"criterion": 1}, "b": {"criterion": 2}},
+            "directions": {"criterion": "max"},
+            "scenario": "deterministic",
+            "method": "promethee",
+            "weight_mode": "equal",
+            "groups": {"group": ["criterion"]},
+            "thresholds": {"criterion": 1},
+        })
+
+        self.assertFalse(serializer.is_valid())
+
+    def test_experiment_serializer_uses_snake_case(self):
+        serializer = ExperimentSerializer(data=TEST_EXPERIMENT)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        self.assertEqual(data["experiment_id"], 402)
+        self.assertEqual(data["weld_length"], 600)
+        self.assertEqual(data["laser_power_kw"], 5)
+        self.assertEqual(data["consumables"][0]["flow_rate"], 10)
+        self.assertEqual(data["consumables"][0]["transport_mode"], "NA")
+        self.assertEqual(data["materials"][0]["transport_mode"], "NA")
+        self.assertEqual(data["quality_parameters"][0]["value"], 10.0)
+
+        experiment = serializer.save()
+        self.assertEqual(Experiment.objects.get().weld_speed, 3)
+        self.assertEqual(serializer.data["experimentId"], experiment.pk)
+        self.assertEqual(serializer.data["weldLength"], 600)
+
+    def test_weld_station_serializer_uses_snake_case(self):
+        station = create_station()
+        station.refresh_from_db()
+
+        self.assertEqual(station.max_power_kw, 8)
+        self.assertEqual(station.laser_efficiency, 34)  # default
+        self.assertEqual(station.n_operators, 3)  # default
+        self.assertEqual(station.operator.name, "Example Manufacturer GmbH")
+
+    def test_setup_serializer_stores_operation_data(self):
+        serializer = WeldingSetupSerializer(data=setup_payload(
+            create_experiment(), create_station(),
+            preprocesses=[{"name": "pickling", "time": [10, 30]}],
+        ))
+        serializer.is_valid(raise_exception=True)
+        setup = serializer.save()
+        setup.refresh_from_db()
+
+        self.assertEqual(setup.cycle_time, 250)
+        self.assertEqual(setup.scrap_rate, 0.1)
+        self.assertEqual(setup.productivity, [])  # default
+        self.assertEqual(setup.preprocesses, [{"name": "pickling", "time": [10, 30]}])
+        self.assertEqual(
+            setup.as_kpi_input()["preprocesses"][0]["time"], UncertainValue(10, 30)
+        )
+
+    def test_weld_station_without_operator(self):
+        station = create_station(operator=None)
+        self.assertIsNone(station.operator)
+
+    def test_setup_requires_station_power_above_laser_power(self):
+        experiment = create_experiment(laserPowerkW=5)
+        weak_station = create_station(maxPowerkW=5)
+        strong_station = create_station(maxPowerkW=5.1)
+
+        serializer = WeldingSetupSerializer(
+            data=setup_payload(experiment, weak_station)
+        )
+        self.assertFalse(serializer.is_valid())
+        with self.assertRaises(ValidationError):
+            make_setup(experiment, weak_station).clean()
+
+        serializer = WeldingSetupSerializer(
+            data=setup_payload(experiment, strong_station)
+        )
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+
+    def test_setup_kpi_input_combines_experiment_station_and_setup(self):
+        setup = make_setup(create_experiment(), create_station(), scrap_rate=0.2)
+        data = setup.as_kpi_input()
+
+        self.assertEqual(data["experiment_id"], 402)
+        self.assertEqual(data["laser_power_kw"], 5)
+        self.assertEqual(data["materials"][0]["name"], "Steel sheets")
+        self.assertEqual(data["welding_station_power_kw"], 1)
+        self.assertEqual(data["cycle_time"], 250)
+        self.assertEqual(data["scrap_rate"], 0.2)
+        self.assertEqual(data["operator"].name, "Example Manufacturer GmbH")
+        self.assertEqual(data["preprocesses"], [])
+
+    def test_setup_productivity_merges_with_station_productivity(self):
+        station = create_station(productivity=[
+            {"name": "efficiency", "value": "high", "target": "max"},
+            {"name": "Machine saturation", "value": 0.7, "target": "max"},
+        ])
+        setup = make_setup(create_experiment(), station, productivity=[
+            {"name": "Machine saturation", "value": 0.5, "target": "max"},
+            {"name": "Production lead time", "value": 2, "target": "min"},
+        ])
+
+        productivity = {
+            kpi["name"]: kpi["value"]
+            for kpi in setup.as_kpi_input()["productivity"]
         }
-        # Create expected output based on input data
-        expected_output = input.copy()
-        for i, kpi in enumerate(expected_output["qualityParameters"]):
-            expected_output["qualityParameters"][i]["value"] = float(kpi["value"])
-        
-        result = WeldStationSerializer(data=input)
-        result.is_valid(raise_exception=True)
-        for key in expected_output:
-            self.assertEqual(expected_output[key], result.validated_data[key], key)
+        # The setup adds KPIs and overrules station KPIs with the same name
+        self.assertEqual(productivity, {
+            "efficiency": "high",
+            "Machine saturation": 0.5,
+            "Production lead time": 2,
+        })
+
+
+class TestMcdaUncertainValues(TestCase):
+
+    def test_performance_sampling_uses_uncertain_value_bounds(self):
+        df = pd.DataFrame(
+            {"criterion": [UncertainValue(2), UncertainValue(4, 8)]},
+            index=["certain", "uncertain"],
+        )
+
+        self.assertTrue(has_uncertain_performances(df))
+        sampled = sample_performance_matrix(df, np.random.default_rng(42))
+        self.assertEqual(sampled.loc["certain", "criterion"], 2)
+        self.assertGreaterEqual(sampled.loc["uncertain", "criterion"], 4)
+        self.assertLessEqual(sampled.loc["uncertain", "criterion"], 8)
+
+    def test_fixed_weights_use_uncertain_value_means(self):
+        config = McdaConfig(
+            df=pd.DataFrame({"first": [1], "second": [2]}),
+            directions={"first": "max", "second": "max"},
+            scenario="deterministic",
+            method="simple",
+            weight_mode="flat",
+            criteria=["first", "second"],
+            constraints=WeightConstraints(
+                criterion={
+                    "first": UncertainValue(1, 3),
+                    "second": UncertainValue(1),
+                }
+            ),
+        )
+
+        set_fixed_weights(config)
+
+        self.assertAlmostEqual(config._weights["first"], 2 / 3)
+        self.assertAlmostEqual(config._weights["second"], 1 / 3)
+
+    def test_certain_performances_do_not_activate_uncertainty(self):
+        df = pd.DataFrame(
+            {"criterion": [UncertainValue(4), UncertainValue(8)]},
+            index=["first", "second"],
+        )
+
+        self.assertFalse(has_uncertain_performances(df))
+
+    def test_session_config_converts_json_values_to_uncertain_values(self):
+        session = McdaSession.objects.create(
+            scenario="bounded",
+            method="promethee",
+            weight_mode="hierarchical",
+            veto_type="no",
+            group_weights={"group": [0.2, 0.8]},
+            local_weights={"group": {"criterion": 1.0}},
+            thresholds={"criterion": [0.0, 1.0]},
+            n_samples=10,
+        )
+        group = CritGroup.objects.create(session=session, name="group")
+        Criterion.objects.create(
+            session=session,
+            name="criterion",
+            group=group,
+            direction="max",
+        )
+        DecisionMatrix.objects.create(
+            session=session,
+            name="first",
+            values={"criterion": 2.0},
+        )
+        DecisionMatrix.objects.create(
+            session=session,
+            name="second",
+            values={"criterion": [3.0, 5.0]},
+        )
+
+        config = session.build_config()
+
+        self.assertEqual(config.df.loc["first", "criterion"], UncertainValue(2.0))
+        self.assertEqual(config.df.loc["second", "criterion"], UncertainValue(3.0, 5.0))
+        assert(config.constraints.group["group"] == UncertainValue(0.2, 0.8))
+        self.assertEqual(
+            config.constraints.local["group"]["criterion"], UncertainValue(1.0)
+        )
+        self.assertEqual(config.thresholds["criterion"], UncertainValue(0.0, 1.0))
+
+
+class TestBuildSupplyChain(TestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="supply-chain-test")
+        self.experiment = create_experiment()
+
+    def validated_data(self, station_overrides: dict | None = None, **setup_overrides):
+        station = create_station(**(station_overrides or {}))
+        return make_setup(self.experiment, station, **setup_overrides).as_kpi_input()
+
+    def test_builds_weld_station_line_and_input_exchanges(self):
+        line = build_supply_chain(self.validated_data(), self.user)
+        self.assertEqual(line.created_by, self.user)
+        self.assertEqual(line.facility.operator.name, "Example Manufacturer GmbH")
+        self.assertEqual(line.facility.country, "NL")
+        self.assertEqual(line.final_product.model.unit, "pcs")
+
+        process = Process.objects.get(production_line=line)
+        self.assertEqual(process.functional_flow_id, line.final_product_id)
+        self.assertAlmostEqual(process.amount, 0.9)
+        exchanges = {
+            (exchange.product.model.name, exchange.type): exchange
+            for exchange in ProductExchange.objects.filter(process=process)
+        }
+        self.assertEqual(exchanges[("Steel sheets", "prod")].amount, 4)
+        self.assertEqual(exchanges[("Argon", "cons")].product.model.unit, "m3")
+        self.assertAlmostEqual(exchanges[("Argon", "cons")].amount, 1 / 30)
+        self.assertAlmostEqual(
+            exchanges[("Electricity, low voltage, grid mix NL", "ener")].amount,
+            (200 * 5 / 0.34 + 250) / 3600,
+        )
+
+        transports = {
+            transport.product.model.name: transport
+            for transport in Transport.objects.filter(production_line=line)
+        }
+        self.assertEqual(transports["Steel sheets"].distance, 200)
+        self.assertEqual(transports["Argon"].distance, 100)
+
+    def test_process_service_exchanges_preserve_time_ranges(self):
+        validated = self.validated_data(
+            preprocesses=[
+                {"name": "alkaline_degreasing", "time": [10, 20]},
+            ],
+            postprocesses=[
+                {"name": "pickling", "time": 5},
+            ],
+        )
+
+        line = build_supply_chain(validated, self.user)
+        process = Process.objects.get(production_line=line)
+        exchanges = {
+            exchange.product.model.name: exchange
+            for exchange in ProductExchange.objects.filter(
+                process=process, type="serv"
+            )
+        }
+
+        ranged = exchanges["alkaline_degreasing service"]
+        self.assertEqual(ranged.amount, 15)
+        self.assertEqual(ranged.uncertainty_type, "interval")
+        self.assertEqual(ranged.minimum, 10)
+        self.assertEqual(ranged.maximum, 20)
+        certain = exchanges["pickling service"]
+        self.assertEqual(certain.amount, 5)
+        self.assertEqual(certain.uncertainty_type, "none")
+        self.assertIsNone(certain.minimum)
+        self.assertIsNone(certain.maximum)
+
+    def test_creation_rolls_back_when_an_exchange_fails(self):
+        with patch(
+            "dss.lca.ProductExchange.save",
+            side_effect=RuntimeError("exchange failed"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "exchange failed"):
+                build_supply_chain(self.validated_data(), self.user)
+
+        # Only the manufacturer created with the station remains
+        self.assertEqual(Company.objects.count(), 1)
+        self.assertEqual(Facility.objects.count(), 0)
+        self.assertEqual(ProductModel.objects.count(), 0)
+        self.assertEqual(ProductionLine.objects.count(), 0)
+
+    def test_supply_chain_requires_an_authenticated_owner(self):
+        with self.assertRaises(PermissionDenied):
+            build_supply_chain(self.validated_data())
+
+    def test_unknown_operator_is_used_when_missing(self):
+        line = build_supply_chain(self.validated_data({"operator": None}), self.user)
+        self.assertEqual(line.facility.operator.name, "Unknown company")
+
+    def test_welding_setup_endpoint_rejects_anonymous_requests(self):
+        response = APIClient().post(
+            reverse("welding-setup"), {}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+
+class TestWeldingSetupEndpoints(APITestCase):
+
+    def test_create_endpoints_return_ids(self):
+        response = self.client.post(
+            reverse("experiment-create"), TEST_EXPERIMENT, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertTrue(Experiment.objects.filter(pk=response.data["experimentId"]).exists())
+
+        self.assertEqual(response.data["materials"][0]["name"], "Steel sheets")
+
+        response = self.client.post(
+            reverse("weld-station-create"), TEST_STATION, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertTrue(WeldStation.objects.filter(pk=response.data["id"]).exists())
+
+    def test_setup_kpi_view(self):
+        user = User.objects.create_user(username="kam")
+        self.client.force_authenticate(user)
+        experiment, station = create_experiment(), create_station()
+
+        response = self.client.post(
+            reverse("welding-setup"),
+            setup_payload(experiment, station,
+                          preprocesses=[{"name": "pickling", "time": [10, 30]}]),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        setup = WeldingSetup.objects.get(pk=response.data["setup_id"])
+        self.assertEqual(setup.station, station)
+        self.assertEqual(setup.preprocesses, [{"name": "pickling", "time": [10, 30]}])
+        self.assertEqual(response.data["kpis"]["Scrap rate"], 0.1)
+        self.assertEqual(response.data["kpis"]["strength"], 10.0)
+        self.assertTrue(
+            ProductionLine.objects.filter(pk=response.data["chain_id"]).exists()
+        )
+
+    def test_setup_kpi_view_rejects_underpowered_station(self):
+        self.client.force_authenticate(User.objects.create_user(username="kam"))
+        response = self.client.post(
+            reverse("welding-setup"),
+            setup_payload(create_experiment(), create_station(maxPowerkW=4)),
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(WeldingSetup.objects.count(), 0)
+
+    def test_kam_comparison_accepts_setup_pairs(self):
+        experiment = create_experiment()
+        pairs = [
+            setup_payload(experiment, create_station()),
+            setup_payload(
+                create_experiment(experimentId=403), create_station(), scrapRate=0.2
+            ),
+        ]
+
+        response = self.client.post(reverse("kam-init"), pairs, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        session = McdaSession.objects.get(token=response.data["session_id"])
+        names = set(session.alternatives.values_list("name", flat=True))
+        self.assertEqual(names, {"Welding station #402", "Welding station #403"})
+        self.assertEqual(WeldingSetup.objects.count(), 0)  # not stored
+
+    def test_kam_comparison_rejects_underpowered_station(self):
+        pairs = [setup_payload(create_experiment(), create_station(maxPowerkW=1))]
+        response = self.client.post(reverse("kam-init"), pairs, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
 
 # ---------------------------------------------------------------------------
@@ -165,9 +678,9 @@ class TestCalculateExperimentKpisPd:
 
         # PD yield_rate == 1, cycle_time == processing_time, so process energy
         # use should equal (processing_time * (laser + welding station kW)) / 3600.
-        processing_time = pd_experiment["weldLength"] / pd_experiment["weldSpeed"]
+        processing_time = pd_experiment["weld_length"] / pd_experiment["weld_speed"]
         expected_energy = (
-            pd_experiment["laserPowerkW"] + pd_experiment["weldingStationPowerkW"]
+            pd_experiment["laser_power_kw"] + pd_experiment["welding_station_power_kw"]
         ) * processing_time / 3600
         assert result["Process energy use"] == pytest.approx(expected_energy)
 
@@ -198,14 +711,14 @@ class TestCalculateExperimentKpisKam:
         }
         assert set(result.keys()) == expected
 
-        assert result["Maintenance costs"] == kam_experiment["maintenanceCosts"]
-        assert result["Scrap rate"] == kam_experiment["scrapRate"]
+        assert result["Maintenance costs"] == kam_experiment["maintenance_costs"]
+        assert result["Scrap rate"] == kam_experiment["scrap_rate"]
         assert result["Recyclability"] == kam_experiment["recyclability"]
-        assert result["Production cycle time"] == kam_experiment["cycleTime"]
+        assert result["Production cycle time"] == kam_experiment["cycle_time"]
         assert result["Machine saturation"] == 0.7
 
     def test_calculation_result(self, pd_experiment, kam_experiment):
-        # KAM's process energy use (using cycleTime) should exceed the PD figure
+        # KAM's process energy use (using cycle_time) should exceed the PD figure
         # computed from the same underlying weld parameters.
         pd_result = calculate_experiment_kpis(pd_experiment, "pd")
         result = calculate_experiment_kpis(kam_experiment, "kam")
@@ -214,10 +727,10 @@ class TestCalculateExperimentKpisKam:
         assert result["Total production costs"] > result["Operating costs"]
 
     def test_scrap_rate_of_one_raises_zero_division(self, kam_experiment):
-        # yield_rate = 1 - scrapRate; a scrapRate of 1 means yield_rate = 0,
+        # yield_rate = 1 - scrap_rate; a scrap_rate of 1 means yield_rate = 0,
         # which should surface as a ZeroDivisionError rather than silently
         # producing inf/NaN KPIs.
-        kam_experiment["scrapRate"] = 1
+        kam_experiment["scrap_rate"] = 1
 
         with pytest.raises(ZeroDivisionError):
             calculate_experiment_kpis(kam_experiment, "kam")
@@ -232,22 +745,22 @@ def test_calculate_kpis_propagates_unrecognised_unit_error(pd_experiment):
     pd_experiment["consumables"][0]["unit"] = "something/min"
 
     with pytest.raises(RuntimeError, match="Cannot process unit 'something'"):
-        calculate_kpis([pd_experiment], user="pd")
+        calculate_kpis([pd_experiment], role="pd")
 
 
 @pytest.mark.django_db
 class TestCalculateKpis:
     def test_creates_session_and_matrix(self, pd_experiment):
-        exp2 = dict(pd_experiment, experimentId=2)
+        exp2 = dict(pd_experiment, experiment_id=2)
         valid_data = [pd_experiment, exp2]
 
-        session = calculate_kpis(valid_data, user="pd")
+        session = calculate_kpis(valid_data, role="pd")
         rows = DecisionMatrix.objects.filter(session=session)
         assert rows.count() == 2
         assert {row.name for row in rows} == {"Experiment #1", "Experiment #2"}
 
     def test_pd_decision_matrix(self, pd_experiment):
-        session = calculate_kpis([pd_experiment], user="pd")
+        session = calculate_kpis([pd_experiment], role="pd")
 
         names = set(Criterion.objects.filter(session=session).values_list("name", flat=True))
         assert "Tensile strength" in names
@@ -263,8 +776,8 @@ class TestCalculateKpis:
         assert row.values == expected
 
     def test_kam_decision_matrix(self, kam_experiment):
-        exp2 = dict(kam_experiment, experimentId=2, scrapRate=0.2)
-        session = calculate_kpis([kam_experiment, exp2], user="kam")
+        exp2 = dict(kam_experiment, experiment_id=2, scrap_rate=0.2)
+        session = calculate_kpis([kam_experiment, exp2], role="kam")
 
         names = set(Criterion.objects.filter(session=session).values_list("name", flat=True))
         assert "Machine saturation" in names
@@ -279,7 +792,7 @@ class TestCalculateKpis:
             'Scrap rate': 0.1,
             'Recyclability': 0.8,
             'Production cycle time': 250.0,
-            'Total production costs': 32.27025105738454,
+            'Total production costs': 30.993173439643346,
             'Product carbon footprint': 4.672839506172839,
             'Machine saturation': 0.7,
             'Process automation level': 0.5,
@@ -328,6 +841,7 @@ class McdaTest(TestCase):
                 "Ionising radiation (kBq U-235 eq)",
             ],
         )
+        df = df.map(UncertainValue)
 
         # ============================================================
         # CRITERION ORIENTATION
@@ -586,6 +1100,14 @@ class McdaTest(TestCase):
             "Operator": (0.05,0.25),
         }
 
+        group_bounds = uncertain_mapping(group_bounds)
+        local_bounds = {
+            group: uncertain_mapping(bounds)
+            for group, bounds in local_bounds.items()
+        }
+        criterion_bounds = uncertain_mapping(criterion_bounds)
+        thresholds = uncertain_mapping(thresholds)
+
         constraints = WeightConstraints(
             group_bounds, local_bounds, criterion_bounds,
             group_order_constraints, local_order_constraints,
@@ -734,8 +1256,8 @@ class Explanations():
 
     The uncertainty on the performances is not selected manually.
     It is detected automatically by checking whether the decision
-    matrix contains interval values, represented as tuples or lists:
-        (lower_bound, upper_bound)
+    matrix contains interval values, represented as UncertainValue
+    instances with lower and upper bounds.
 
     Therefore, the final analysis type is determined by combining:
     - scenario
@@ -844,13 +1366,13 @@ class SessionTokenTests(APITestCase):
     def test_links_use_token(self):
         from .models import McdaSession
         session = McdaSession.objects.create()
-        url = reverse("wizard", kwargs={"token": session.token, "step": 0})
+        url = reverse("wizard", kwargs={"token": session.token, "step": 1})
         self.assertIn(str(session.token), url)
         self.assertNotIn(f"/dss/{session.pk}/", url)
 
     def test_unknown_token_is_not_found(self):
         import uuid
-        url = reverse("wizard", kwargs={"token": uuid.uuid4(), "step": 0})
+        url = reverse("wizard", kwargs={"token": uuid.uuid4(), "step": 1})
         self.assertEqual(self.client.get(url).status_code, 404)
         response = self.client.get(f"/dss/results/{uuid.uuid4()}/")
         self.assertEqual(response.status_code, 404)
@@ -892,8 +1414,14 @@ class ActiveConstraintsTests(TestCase):
 
     def test_bounded_keeps_user_bounds_and_does_not_change_config(self):
         from .mcda import get_active_constraints
-        given = WeightConstraints(criterion={"a": (0.5, 0.6)}, criterion_order=[("a", "b")])
+        given = WeightConstraints(
+            criterion={"a": UncertainValue(0.5, 0.6)},
+            criterion_order=[("a", "b")],
+        )
         active = get_active_constraints(self.config("bounded", constraints=given))
-        self.assertEqual(active.criterion, {"a": (0.5, 0.6), "b": (0.0, 1.0), "c": (0.0, 1.0)})
+        self.assertEqual(
+            active.criterion,
+            {"a": UncertainValue(0.5, 0.6), "b": UncertainValue(0.0, 1.0), "c": UncertainValue(0.0, 1.0)},
+        )
         self.assertEqual(active.criterion_order, [])     # bounded: no ordering
         self.assertEqual(given.criterion_order, [("a", "b")])  # user settings unchanged

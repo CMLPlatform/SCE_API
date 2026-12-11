@@ -9,7 +9,13 @@
     <div>
       <span class="badge rounded-pill text-bg-warning mb-2"><i class="bi bi-cone-striped" aria-hidden="true"></i> Test page</span>
       <h1 class="page-title">KAM comparison</h1>
-      <p class="page-subtitle">Simulates the request the L4M platform sends to <code>POST /dss/welding-stations/</code>. It opens with three example stations; change the values or add stations, then submit.</p>
+      <p class="page-subtitle">
+        Enter data for 2 or more weld stations/experiments. It opens with three example stations; change the values or add stations, then submit. On submit, each experiment and station is stored via
+        <code class="text-indigo-300 text-xs">POST /dss/experiment/create/</code> and
+        <code class="text-indigo-300 text-xs">POST /dss/welding-station/create/</code>, then the pairs are compared via
+        <code class="text-indigo-300 text-xs">POST /dss/welding-stations/</code>.
+        This information would otherwise be specified at the L4M platform when defining welding stations and experiments.
+      </p>
     </div>
   </div>
 

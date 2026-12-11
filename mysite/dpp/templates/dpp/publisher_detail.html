@@ -7,7 +7,7 @@
 <nav aria-label="breadcrumb">
   <ol class="breadcrumb">
     <li class="breadcrumb-item"><a href="{% url 'dpp:productionline_list' %}">Production lines</a></li>
-    <li class="breadcrumb-item"><a href="{% url 'dpp:production_line_detail' object.production_line.pk %}">{{ object.production_line.name }}</a></li>
+    <li class="breadcrumb-item"><a href="{% url 'dpp:productionline_detail' object.production_line.pk %}">{{ object.production_line.name }}</a></li>
     <li class="breadcrumb-item active" aria-current="page">Publish DPP</li>
   </ol>
 </nav>
@@ -34,7 +34,7 @@
 
 {% block detail_body %}
 {% if object.error_message %}
-<div class="alert alert-danger d-flex gap-2" role="alert"><i class="bi bi-x-circle" aria-hidden="true"></i><div>{{ object.error_message }}{% if object.status == 0 and object.production_line.final_product %} <a class="alert-link" href="{% url 'dpp:product_detail' object.production_line.final_product.pk %}">Open the final product to add the missing data</a>.{% endif %}</div></div>
+<div class="alert alert-danger d-flex gap-2" role="alert"><i class="bi bi-x-circle" aria-hidden="true"></i><div>{{ object.error_message }}{% if object.status == 0 and object.production_line.final_product %} <a class="alert-link" href="{% url 'dpp:productmodel_detail' object.production_line.final_product.pk %}">Open the final product to add the missing data</a>.{% endif %}</div></div>
 {% endif %}
 
 <div class="row g-4">
@@ -66,7 +66,13 @@
         <form method="post" class="m-0">
           {% csrf_token %}
           <input type="hidden" name="action" value="run_all">
-          <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-play-fill" aria-hidden="true"></i>Run all steps</button>
+          <button type="submit" class="btn btn-sm btn-primary">
+            <i class="bi bi-play-fill" aria-hidden="true"></i>
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <polygon points="8,6.5 17,12 8,17.5"/>
+              </svg>
+            Run all steps
+          </button>
         </form>
       </div>
       <ul class="list-group list-group-flush step-list">
@@ -82,7 +88,12 @@
             {% csrf_token %}
             <input type="hidden" name="action" value="rerun_step">
             <input type="hidden" name="step" value="{{ step.number }}">
-            <button type="submit" class="btn btn-sm btn-link">Run from here</button>
+            <button type="submit" class="btn btn-sm btn-link">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="8,6.5 17,12 8,17.5"/>
+              </svg>
+              Run from here
+            </button>
           </form>
           {% endif %}
           {% if step.number == 3 and object.status >= 3 %}

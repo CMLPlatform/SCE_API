@@ -1,7 +1,8 @@
 from django.urls import path
 from django.views.generic.base import TemplateView
 from .views import (
-    ExperimentKpiView, WeldStationKpiView,
+    ExperimentKpiView, WeldingSetupKpiView, SupplyChainCreateView,
+    ExperimentCreateView, WeldStationCreateView,
     ExperimentComparisonInitView, KamComparisonInitView,
     McdaCalculationView, McdaWizardView, McdaResultsView, plot_view
 )
@@ -9,7 +10,10 @@ from .views import (
 urlpatterns = [
     path("kam-input/", TemplateView.as_view(template_name="dss/kam_input.html"), name="kam-input"),
     path("experiment/", ExperimentKpiView.as_view(), name="experiment"),
-    path("welding-station/", WeldStationKpiView.as_view(), name="weld-station"),
+    path("experiment/create/", ExperimentCreateView.as_view(), name="experiment-create"),
+    path("welding-station/create/", WeldStationCreateView.as_view(), name="weld-station-create"),
+    path("welding-setup/", WeldingSetupKpiView.as_view(), name="welding-setup"),
+    path("supply-chain/create/", SupplyChainCreateView.as_view(), name="supply-chain"),
     path("experiments/", ExperimentComparisonInitView.as_view(), name="pd-init"),
     path("welding-stations/", KamComparisonInitView.as_view(), name="kam-init"),
     path("calculate/", McdaCalculationView.as_view(), name="mcda"),

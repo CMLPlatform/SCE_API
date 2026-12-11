@@ -193,7 +193,7 @@ for model in [
     LifeCycleEvent, InspectionEvent, MaintenanceEvent, DisassemblyEvent,
     ImpactCategory, SustainabilityEvaluation, SustainabilityScore,
     CircularityEvaluation, CircularityIndicator,
-    CircularityScore, CircularityTracker,
+    CircularityScore, CircularityTracker, Publisher,
 ]:
     views.update(make_crud_views(model))
 
@@ -407,7 +407,7 @@ class ProcessDetailView(OwnedQuerysetMixin, AdminTemplateMixin, DetailView):
         context['flow_icons'] = self.FLOW_ICONS
         return context
 
-class ProductDetailView(OwnedQuerysetMixin, AdminTemplateMixin, DetailView):
+class ProductModelDetailView(OwnedQuerysetMixin, AdminTemplateMixin, DetailView):
     """Detail page of any Flow: a ProductModel or a ProductBatch.
     Links come from Flow fields (final_product, functional_flow),
     so the pk can belong to either subclass."""
@@ -439,7 +439,7 @@ class ProductDetailView(OwnedQuerysetMixin, AdminTemplateMixin, DetailView):
         self.object = self.get_object()
         if 'recalculate' in request.POST:
             self.object.get_composition(recalculate=True)
-        return redirect('dpp:product_detail', pk=self.object.pk)
+        return redirect('dpp:productmodel_detail', pk=self.object.pk)
 
 class TransportSubsetView(LoginRequiredMixin, AdminTemplateMixin, ListView):
     template_name = "dpp/generic_list.html"

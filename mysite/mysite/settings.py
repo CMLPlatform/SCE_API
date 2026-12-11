@@ -229,6 +229,7 @@ SPECTACULAR_SETTINGS = {
         "MassUnitEnum": "api.schema_enums.mass_unit_choices",
         "VolumeUnitEnum": "api.schema_enums.volume_unit_choices",
         "LifeCycleEventTypeEnum": "api.schema_enums.life_cycle_event_type_choices",
+        "MaterialNameEnum": "api.schema_enums.material_name_choices",
     },
     # Tag order and descriptions in the docs. Tags are set in api/urls.py
     # (ROUTE_GROUPS) and on the views in dss/views.py.

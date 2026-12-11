@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% load dss_tags %}
+{% block title %}Step 4: Performance matrix{% endblock %}
+
+{% block content %}
+<div>
+  {% include "partials/ui_stepper.html" %}
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">Performance matrix</h1>
+      <p class="page-subtitle">Per criterion, green is the best and red the worst of the alternatives. Ranges are uncertain values; the colour uses their midpoint.</p>
+    </div>
+    <div class="page-actions">
+      <form method="post" action="{% url 'dss_ui:calculate' token=session.token %}">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-outline-secondary"><i class="bi bi-arrow-repeat" aria-hidden="true"></i>Calculate again</button>
+      </form>
+    </div>
+  </div>
+
+  {% for warning in warnings %}
+  <div class="alert alert-warning"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ warning }}</div>
+  {% endfor %}
+
+  <div class="table-card mb-4">
+    <div class="table-responsive">
+      <table class="table table-sce align-middle performance-matrix">
+        <thead>
+          <tr>
+            <th scope="col">Criterion</th>
+            <th scope="col" class="text-center">Target</th>
+            {% for alternative in alternatives %}<th scope="col" class="num">{{ alternative.name|break_before_on }}</th>{% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% regroup rows by criterion.group as groups %}
+          {% for group in groups %}
+          <tr><th scope="rowgroup" colspan="100" class="bg-light small text-uppercase text-secondary">{{ group.grouper }}</th></tr>
+          {% for row in group.list %}
+          <tr>
+            <th scope="row" class="fw-normal">
+              {{ row.criterion.name }}{% if row.criterion.unit %} <span class="text-secondary small">({{ row.criterion.unit }})</span>{% endif %}
+              <!--{% if row.criterion.source == "manual" %}<span class="badge rounded-pill text-bg-light border ms-1">entered</span>{% endif %}-->
+            </th>
+            <td class="text-center small text-secondary">
+              {% if row.binary %}✓{% elif row.criterion.direction == "min" %}lower{% elif row.criterion.direction == "max" %}higher{% else %}≈ {{ row.criterion.direction }}{% endif %}
+            </td>
+            {% for cell in row.cells %}
+            <td class="num{% if cell.best %} fw-semibold{% endif %}"{% if cell.hue is not None %} style="background-color: hsl({{ cell.hue }}, 65%, 88%)"{% endif %}{% if cell.uncertain %} title="Uncertain: {{ cell.text }}"{% endif %}>
+              {{ cell.text }}
+            </td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="d-flex justify-content-between align-items-center mt-4 pt-3 border-top">
+    <a class="btn btn-outline-secondary" href="{% url 'dss_ui:values' token=session.token %}"><i class="bi bi-arrow-left" aria-hidden="true"></i>Back</a>
+    <a class="btn btn-primary" href="{% url 'wizard' token=session.token step=2 %}">Set preferences<i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+  </div>
+</div>
+{% endblock %}

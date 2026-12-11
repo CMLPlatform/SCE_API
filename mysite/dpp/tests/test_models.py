@@ -206,6 +206,26 @@ class FlowCompositionTests(SupplyChainTestCase):
         result = self.final.calc_composition(self.line)
         self.assertAlmostEqual(result[self.copper], 6 * grams(5) - grams(1))
 
+    def test_calc_composition_scales_by_process_reference_amount(self):
+        # P1 now makes 2 parts from 2 raw, so final = 3 part = 3 raw
+        self.p1.amount = 2
+        self.p1.save()
+        result = self.final.calc_composition(self.line)
+        self.assertAlmostEqual(result[self.copper], 3 * grams(5))
+
+    def test_calc_composition_resolves_loops(self):
+        # part = 2 raw + 0.1 final, final = 3 part
+        # => part = 2 raw + 0.3 part => part = 2/0.7 raw, final = 6/0.7 raw
+        add_exchange(self.p1, self.final, 0.1)
+        result = self.final.calc_composition(self.line)
+        self.assertAlmostEqual(result[self.copper], 6 / 0.7 * grams(5))
+
+    def test_calc_composition_raises_on_unsolvable_loop(self):
+        # part = 2 raw + 1/3 final = 2 raw + 1 part: no finite solution
+        add_exchange(self.p1, self.final, 1 / 3)
+        with self.assertRaises(ValueError):
+            self.final.calc_composition(self.line)
+
     def test_get_composition_stores_rows_and_caches_them(self):
         rows = self.final.get_composition()
         self.assertEqual(len(rows), 1)
@@ -481,6 +501,136 @@ class ExchangeTests(TestCase):
         self.process = Activity.objects.create(name="act")
         self.substance = Emission.objects.create(name="CO2")
 
+    def test_consumable_input_creates_waste_and_treatment_market(self):
+        consumable = make_product("Solvent", unit="kg")
+        exchange = ProductExchange.objects.create(
+            process=self.process,
+            product=consumable,
+            amount=2,
+            direction="in",
+            type="cons",
+        )
+
+        waste = SecondaryProduct.objects.get(name="waste Solvent", unit="kg")
+        self.assertTrue(waste.is_waste)
+        waste_output = ProductExchange.objects.get(
+            process=self.process, product=waste, direction="out"
+        )
+        self.assertEqual(waste_output.type, "waste")
+        self.assertEqual(waste_output.amount, 2)
+        self.assertEqual(waste_output.generated_from, exchange)
+
+        service = ProductModel.objects.get(
+            name="waste treatment service for waste Solvent"
+        )
+        market = BackgroundProcess.objects.get(functional_flow=service)
+        waste_input = ProductExchange.objects.get(
+            process=market, product=waste, direction="in"
+        )
+        self.assertEqual(market.name, "market for waste treatment: waste Solvent")
+        self.assertEqual(waste_input.type, "waste")
+        self.assertEqual(waste_input.amount, 1)
+
+        exchange.amount = 3
+        exchange.save()
+        waste_output.refresh_from_db()
+        self.assertEqual(waste_output.amount, 3)
+        self.assertEqual(SecondaryProduct.objects.filter(name="waste Solvent").count(), 1)
+        self.assertEqual(BackgroundProcess.objects.filter(name=market.name).count(), 1)
+
+    def test_updating_consumable_cleans_up_old_generated_waste(self):
+        exchange = ProductExchange.objects.create(
+            process=self.process,
+            product=make_product("Solvent", unit="kg"),
+            amount=1,
+            direction="in",
+            type="cons",
+        )
+        exchange.product = make_product("Cleaner", unit="kg")
+        exchange.save()
+
+        self.assertFalse(SecondaryProduct.objects.filter(name="waste Solvent").exists())
+        cleaner_waste = SecondaryProduct.objects.get(name="waste Cleaner")
+        generated = ProductExchange.objects.get(generated_from=exchange)
+        self.assertEqual(generated.product_id, cleaner_waste.pk)
+        self.assertEqual(BackgroundProcess.objects.count(), 1)
+
+        exchange.type = "prod"
+        exchange.save()
+        self.assertFalse(SecondaryProduct.objects.filter(name="waste Cleaner").exists())
+        self.assertEqual(BackgroundProcess.objects.count(), 0)
+
+    def test_deleting_consumable_cleans_up_generated_waste_market(self):
+        exchange = ProductExchange.objects.create(
+            process=self.process,
+            product=make_product("Solvent", unit="kg"),
+            amount=1,
+            direction="in",
+            type="cons",
+        )
+        exchange.delete()
+
+        self.assertEqual(SecondaryProduct.objects.count(), 0)
+        self.assertEqual(BackgroundProcess.objects.count(), 0)
+
+    def market_for(self, waste):
+        return BackgroundProcess.objects.filter(
+            prod_exchanges__product=waste, prod_exchanges__direction="in",
+            prod_exchanges__type="waste",
+        ).first()
+
+    def test_manual_waste_output_gets_treatment_market(self):
+        scrap = make_product("Scrap", unit="kg")
+        add_exchange(self.process, scrap, 0.5, direction="out", type_="waste")
+
+        market = self.market_for(scrap)
+        self.assertEqual(market.name, "market for waste treatment: Scrap")
+        self.assertEqual(market.functional_flow.model.name, "waste treatment service for Scrap")
+        waste_input = ProductExchange.objects.get(process=market, product=scrap)
+        self.assertEqual((waste_input.direction, waste_input.type, waste_input.amount), ("in", "waste", 1))
+        scrap.refresh_from_db()  # the user's product stays as it is
+        self.assertEqual(scrap.name, "Scrap")
+
+    def test_same_manual_waste_shares_one_market(self):
+        scrap = make_product("Scrap", unit="kg")
+        add_exchange(self.process, scrap, 0.5, direction="out", type_="waste")
+        add_exchange(Activity.objects.create(name="other"), scrap, 2, direction="out", type_="waste")
+
+        self.assertEqual(BackgroundProcess.objects.count(), 1)
+
+    def test_changing_manual_waste_moves_market_and_keeps_product(self):
+        scrap, chips = make_product("Scrap", unit="kg"), make_product("Chips", unit="kg")
+        exchange = add_exchange(self.process, scrap, 0.5, direction="out", type_="waste")
+
+        exchange.product = chips
+        exchange.save()
+
+        self.assertIsNone(self.market_for(scrap))
+        self.assertIsNotNone(self.market_for(chips))
+        self.assertFalse(ProductModel.objects.filter(name="waste treatment service for Scrap").exists())
+        self.assertTrue(ProductModel.objects.filter(pk=scrap.pk).exists())
+
+        exchange.direction, exchange.type = "in", "prod"  # no longer a waste output
+        exchange.save()
+        self.assertEqual(BackgroundProcess.objects.count(), 0)
+        self.assertTrue(ProductModel.objects.filter(pk=chips.pk).exists())
+
+    def test_deleting_manual_waste_removes_market_and_keeps_product(self):
+        scrap = make_product("Scrap", unit="kg")
+        add_exchange(self.process, scrap, 0.5, direction="out", type_="waste").delete()
+
+        self.assertEqual(BackgroundProcess.objects.count(), 0)
+        self.assertTrue(ProductModel.objects.filter(pk=scrap.pk).exists())
+
+    def test_market_stays_while_another_process_outputs_the_waste(self):
+        scrap = make_product("Scrap", unit="kg")
+        exchange = add_exchange(self.process, scrap, 0.5, direction="out", type_="waste")
+        add_exchange(Activity.objects.create(name="other"), scrap, 2, direction="out", type_="waste")
+
+        exchange.delete()
+
+        self.assertIsNotNone(self.market_for(scrap))
+
     def test_type_defaults_from_direction(self):
         ex_in = ProductExchange.objects.create(
             process=self.process, product=make_product("a"),
@@ -536,6 +686,27 @@ class ProductionLineTest(SupplyChainTestCase):
             name="Raw production", facility=self.facility, functional_flow=self.raw)
         self.assertEqual(self.line.check_missing_origins(), "")
 
+    def test_check_missing_origins_ignores_generated_waste_outputs(self):
+        cleaner = make_product("Cleaner", unit="kg")
+        add_exchange(self.p1, cleaner, 1, type_="cons")
+        waste = SecondaryProduct.objects.get(name="waste Cleaner")
+
+        message = self.line.check_missing_origins()
+
+        self.assertIn("Raw", message)
+        self.assertNotIn(str(waste), message)
+
+    def test_create_transport_ignores_generated_waste_outputs(self):
+        cleaner = make_product("Cleaner", unit="kg")
+        add_exchange(self.p1, cleaner, 1, type_="cons")
+        waste = SecondaryProduct.objects.get(name="waste Cleaner")
+
+        self.line.create_transport()
+
+        self.assertFalse(Transport.objects.filter(
+            production_line=self.line, product=waste
+        ).exists())
+
     def test_create_transport_only_for_inputs_from_outside_the_line(self):
         self.line.create_transport()
         transports = Transport.objects.filter(production_line=self.line)
@@ -552,7 +723,7 @@ class ProductionLineTest(SupplyChainTestCase):
     def test_production_line_list(self):
         response = self.client.get(reverse("dpp:productionline_list"))
         response = self.client.get(
-            reverse("dpp:production_line_detail", args=(self.line.id,))
+            reverse("dpp:productionline_detail", args=(self.line.id,))
         )
 
 class AggregateProductionTests(SupplyChainTestCase):
@@ -641,6 +812,53 @@ class AggregateProductionTests(SupplyChainTestCase):
         self.assertEqual(second.description, "Changed description")
         self.assertEqual(
             ManufacturingProcess.objects.filter(functional_flow=self.final).count(), 1)
+
+    def add_consumable(self):
+        """1 kg cleaner per P1 run (3 per final). Saving it generates the
+        output 'waste Cleaner' and its treatment market."""
+        cleaner = make_product("Cleaner", unit="kg")
+        ManufacturingProcess.objects.create(
+            name="Cleaner production", amount=1, facility=self.facility, functional_flow=cleaner)
+        add_exchange(self.p1, cleaner, 1, type_="cons")
+        return cleaner, SecondaryProduct.objects.get(name="waste Cleaner")
+
+    def test_aggregate_production_sends_waste_to_treatment_market(self):
+        cleaner, waste = self.add_consumable()
+
+        agg = self.line.aggregate_production()
+
+        exchanges = {(ex.product_id, ex.direction): ex for ex in ProductExchange.objects.filter(process=agg)}
+        self.assertEqual(set(exchanges), {
+            (self.raw.pk, "in"), (cleaner.pk, "in"), (waste.pk, "out")})  # no treatment service
+        self.assertAlmostEqual(exchanges[(cleaner.pk, "in")].amount, 3)
+        self.assertAlmostEqual(exchanges[(waste.pk, "out")].amount, 3)
+        self.assertEqual(exchanges[(waste.pk, "out")].type, "waste")
+
+    def test_aggregate_production_with_waste_is_repeatable(self):
+        self.add_consumable()
+        first = self.line.aggregate_production()
+        second = self.line.aggregate_production()
+
+        self.assertEqual(first.pk, second.pk)
+        self.assertEqual(ProductExchange.objects.filter(process=second).count(), 3)
+
+    def test_aggregate_production_sends_manual_waste_to_treatment_market(self):
+        scrap = make_product("Scrap", unit="kg")
+        add_exchange(self.p1, scrap, 0.5, direction="out", type_="waste")
+
+        agg = self.line.aggregate_production()
+
+        waste_out = ProductExchange.objects.get(process=agg, product=scrap)
+        self.assertEqual((waste_out.direction, waste_out.type), ("out", "waste"))
+        self.assertAlmostEqual(waste_out.amount, 3 * 0.5)  # P1 runs 3 times
+
+    def test_aggregate_production_names_waste_without_treatment_market(self):
+        scrap = make_product("Scrap", unit="kg")
+        add_exchange(self.p1, scrap, 0.5, direction="out", type_="waste")
+        BackgroundProcess.objects.filter(prod_exchanges__product=scrap).delete()  # e.g. removed by hand
+
+        with self.assertRaisesRegex(lca.DppDataError, "Scrap"):
+            self.line.aggregate_production()
 
 
 # --------------------------------------------------------------------------

@@ -12,11 +12,18 @@ import requests
 from pathlib import Path
 import pandas as pd
 from django.conf import settings
-
+from django.db import transaction
 import bw2data as bwd
 from bw2calc.errors import EmptyBiosphere
 import bw2io as bwi
 from sentier_brightway import import_db
+
+from .models import (
+    UNIT_CHOICES, CONVERSIONS,
+    BackgroundProcess, ProductModel, ProductExchange, EnvExchange,
+    SustainabilityEvaluation, SustainabilityScore,
+    IndicatorSet, ImpactIndicator, ImpactCategory,
+)
 
 
 class DppDataError(Exception):
@@ -180,9 +187,6 @@ def ensure_methods(family: str):
     in the DPP database.
     Returns: IndicatorSet
     """
-    # Import here to avoid circular imports
-    from .models import IndicatorSet, ImpactIndicator, ImpactCategory
-
     try:
         method_set = IndicatorSet.objects.get(name=family)
     except IndicatorSet.DoesNotExist:
@@ -434,8 +438,6 @@ def make_transport_exchange(transports, product, amount):
     Returns:
         Brightway exchange, describing transport input
     """
-    # Import here to avoid circular imports
-    from .models import UNIT_CHOICES, CONVERSIONS
     ecoinvent_codes = {
         "train": '44760b3d59b51d5aaffecedeba08e3fa', # freight train, average, EU
         "ocean ship": '1d2cb4018daf428aebf419380c6a2975', # sea freight container ship, GLO
@@ -524,10 +526,261 @@ def list_background_processes() -> dict:
             }
     return background
 
+# -----------------------------------------------------------------------
+# Background processes
+# -----------------------------------------------------------------------
 
-# ---------------------------------------------------------------------------
+def find_bg_activity(db, label, search_terms, exclusion_terms=None, locations=None):
+    """Return one background activity or issue a warning if selection is ambiguous."""
+    
+    matches = [
+        act for act in db
+        if label.lower() in act.get('name').lower()
+    ]
+
+    if not matches:
+        matches = list(db.search(" ".join(search_terms)))
+        matches = [activity for activity in matches if all(term in activity.get("name") for term in search_terms)]
+        if exclusion_terms is not None:
+            matches = [activity for activity in matches if all(term not in activity.get("name") for term in exclusion_terms)]
+
+    if locations is not None:
+        matches = [
+            activity for activity in matches
+            if all(region in activity.get("location") for region in locations)
+        ]
+        
+    if not matches:
+            
+        if locations is not None:
+            for location in locations:
+                location_matches = [
+                    activity for activity in matches
+                    if activity.get("location") == location
+                ]
+                
+                if len(location_matches) == 1:
+                    return location_matches[0]
+                if len(location_matches) > 1:
+                    # warnings.warn(
+                    #     f"Multiple activities match {label!r} in {location!r}: "
+                    #     f"{location_matches}"
+                    # )
+                    return location_matches
+
+    # If exactly one match remains, return it
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        return matches
+    return None
+
+
+#TODO: store result in cached (@lru) or use precalculated impacts table
+def init_background_data(db_name: str):
+    """Find useful background activities in database db_name."""
+    db = bwd.Database(db_name)
+    input_flows = {
+        # Utilities
+        "electricity": find_bg_activity(
+            db, "market for electricity", ("market for electricity", "medium voltage"), locations=["RER"]
+        ),
+        "water": find_bg_activity(
+            db, "tap water", ("market for tap water"), ("treatment"), locations=["RER"]
+        ),
+        # CHEMICALS
+        "chemical_alkaline": find_bg_activity(
+            db, "sodium hydroxide, without water, in 50% solution state", ("sodium hydroxide", "50% solution state"), locations=["RER"]
+        ),
+        "acid_pickling": find_bg_activity(
+            db, "hydrochloric acid, without water, in 30% solution state", ("hydrochloric acid", "30% solution state", "production"), locations=["RER"]
+        ),
+        "nitric_acid": find_bg_activity(
+            db, "nitric acid, without water, in 50% solution state", ("nitric acid", "50% solution state", "production"), locations=["RER"]
+        ),
+        "hydrochloric_acid": find_bg_activity(
+            db, "hydrochloric acid, without water, in 30% solution state", ("hydrochloric acid", "30% solution state", "production"), locations=["RER"]
+        ),
+        # abrasive proxy: alumina grit (corundum), non-metallurgical grade
+        "abrasive": find_bg_activity(
+            db, "market for abrasive blasting, alumina, carbon steel substrate", ("aluminium oxide", "production"), locations=["RoW"]
+        ),
+        # grinding wheel proxy: silicon carbide (abrasive grain of wheel)
+        "grinding_wheel": find_bg_activity(
+            db, "grinding wheel", ("market for silicon carbide"), locations=["RER"]
+        ),
+        # polishing compound proxy: alumina polishing powder
+        "polishing_compound": find_bg_activity(
+            db, "aluminium oxide production", ("aluminium oxide", "production"), locations=["RER"]
+        ),
+        # coolant: metalworking fluid or lubricating oil (proxy)
+        "coolant": find_bg_activity(
+            db, "metal working fluid", ("market for lubricating oil"), locations=["RER"]
+        ),
+        # cutting tool material (kg): tungsten carbide powder proxy
+        "tool_material": find_bg_activity(db, "market for tungsten carbide powder", ("market", "tungsten carbide powder"), locations="GLO"),
+        # Waste treatment
+        "waste_treatment": find_bg_activity(
+            db, "waste steel landfill", ("treatment", "waste steel", "inert material landfill"), locations=["RER"]
+        ),
+        "waste_paint_treatment": find_bg_activity(
+            db, "waste paint incineration", ("treatment", "waste paint", "hazardous waste incineration", "with energy recovery"), locations=["RER"]
+        ),
+        "waste_spent_solvent_treatment": find_bg_activity(
+            db, "spent solvent incineration", ("treatment", "spent solvent mixture", "hazardous waste incineration"), locations=["RER"]
+        ),
+        "waste_spent_solvent_energy_recovery": find_bg_activity(
+            db, "spent solvent energy recovery", ("treatment", "spent solvent mixture", "hazardous waste incineration", "with energy recovery"), locations=["RER"]
+        ),
+    }
+    return input_flows
+
+def find_waste_treatment(db_name, waste_product):
+    """Find a specific waste treatment activity, or use the MSW fallback."""
+    db = bwd.Database(db_name)
+    waste_name = waste_product.model.name.lower()
+    treatment = find_bg_activity(
+        db, f"treatment of {waste_name}", ("treatment", waste_name)
+    )
+    if treatment is None or isinstance(treatment, list):
+        treatment = find_bg_activity(
+            db,
+            "Disposal, municipal solid waste, 22.9% water, to municipal incineration",
+            ("disposal", "municipal solid waste", "incineration"),
+        )
+    if isinstance(treatment, list):
+        treatment = treatment[0]
+    elif treatment is None:
+        raise LookupError("No matching waste treatment or MSW fallback activity was found.")
+    return treatment
+
+def convert_brightway_to_background(database):
+    """Create/update one DPP background process for each Brightway activity."""
+    if isinstance(database, str):
+        database = bwd.Database(database)
+
+    database_name = database.name
+    processes = []
+    with transaction.atomic():
+        for activity in database:
+            activity_code = activity.key[1]
+            activity_name = activity.get("name")
+
+            products = [
+                exchange for exchange in activity.exchanges()
+                if exchange.get("type") == "production"
+            ]
+            if len(products) != 1:
+                raise ValueError(
+                    f"Activity {activity_name} must have exactly "
+                    f"one production exchange; found {len(products)}."
+                )
+
+            production = products[0]
+            product_name = (
+                production.get("name")
+                or production.get("product")
+                or activity_name + " service"
+            )
+            unit = production.get("unit")
+            amount = production.get("amount")
+            if not product_name or not unit or amount is None or not activity_name:
+                raise ValueError(
+                    f"Activity {activity.key} is missing required "
+                    "activity or production exchange data."
+                )
+
+            process = BackgroundProcess.objects.filter(
+                database=database_name, db_code=activity_code
+            ).first()
+            if process is None:
+                functional_flow = ProductModel.objects.create(
+                    name=product_name, unit=unit
+                )
+                process = BackgroundProcess(
+                    name=activity_name,
+                    functional_flow=functional_flow,
+                    database=database_name,
+                    db_code=activity_code,
+                )
+            else:
+                flow = process.functional_flow
+                functional_flow = getattr(flow, "productmodel", None)
+                if functional_flow is None:  # Create new
+                    functional_flow = ProductModel.objects.create(
+                        name=product_name, unit=unit
+                    )
+                    process.functional_flow = functional_flow
+                else:  # Update existing functional flow
+                    functional_flow.name = product_name
+                    functional_flow.unit = unit
+                    functional_flow.save(update_fields=["name", "unit"])
+
+            process.name = activity_name
+            process.description = activity.get("comment", "")
+            process.amount = amount
+            process.database = database_name
+            process.db_code = activity_code
+            process.save()
+            processes.append(process)
+    return processes
+
+def create_background_processes(act_data: dict):
+    """Write activities from dict to Brightway database
+    and to BackgroundProcess.
+    """
+    setup_project()
+    for db_name in {key[0] for key in act_data}:
+        db_data = {
+            key: value
+            for key, value in act_data.items()
+            if key[0] == db_name
+        }
+        bwd.Database(db_name).write(db_data)
+        convert_brightway_to_background(db_name)
+
+
+def _assign_waste_treatment_markets(processes):
+    """Link each waste treatment market that is not linked yet to a matching
+    treatment activity in background.
+    Markets where the user specified a database and code are not changed."""
+    waste_markets = []
+    for process in processes:
+        if not isinstance(process, BackgroundProcess):
+            continue
+        if process.database and process.db_code:
+            continue  # Already linked
+        # A background process with a waste input is a treatment market. The waste
+        # may be generated ('waste X') or any product that the user added as waste.
+        waste_input = process.prod_exchanges.filter(
+            direction="in", type="waste"
+        ).select_related("product").first()
+        if waste_input:
+            waste_markets.append((process, waste_input.product))
+
+    if not waste_markets:
+        return
+    if BAFU_DB not in bwd.databases:
+        raise LookupError(f"Brightway database {BAFU_DB!r} is not available.")
+
+    for market, waste_product in waste_markets:
+        treatment = find_waste_treatment(BAFU_DB, waste_product)
+        market.database = BAFU_DB
+        market.db_code = treatment.key[1]
+        market.save(update_fields=["database", "db_code"])
+
+
+def _find_waste_treatment_market(waste_product):
+    return BackgroundProcess.objects.filter(
+        prod_exchanges__product=waste_product,
+        prod_exchanges__direction="in",
+        prod_exchanges__type="waste",
+    ).first()
+
+
+# -----------------------------------------------------------------------
 # Create DPP LCA and do LCA calculations
-# ---------------------------------------------------------------------------
+# -----------------------------------------------------------------------
 
 def convert_dpp_to_brightway(processes: list, db_name: str, target_biosphere: str | None = None):
     """
@@ -539,11 +792,11 @@ def convert_dpp_to_brightway(processes: list, db_name: str, target_biosphere: st
         Emissions are matched in the default biosphere (get_biosphere_db), then
         moved to this one, so that the methods count them. None: do not move.
     """
-    # Import here to avoid circular imports
-    from .models import ProductExchange, EnvExchange, BackgroundProcess
 
     biosphere = get_biosphere_db()
     bw_activities = {}
+    _assign_waste_treatment_markets(processes)
+
     def background_key(process):
         """(database, code) of the Brightway activity that stands for `process`,
         or None when `process` is a DPP process that we must write ourselves."""
@@ -572,6 +825,8 @@ def convert_dpp_to_brightway(processes: list, db_name: str, target_biosphere: st
             continue  # Already in a Brightway database, e.g. ecoinvent or BAFU
 
         location = str(dpp_process.facility.country) if dpp_process.facility else 'GLO'
+        production_line = getattr(dpp_process.functional_flow, "productionline", None)
+        transports = production_line.transport if production_line else None
         exchanges = [{
             "input": (db_name, dpp_process.pk),
             "amount": dpp_process.amount,
@@ -583,20 +838,31 @@ def convert_dpp_to_brightway(processes: list, db_name: str, target_biosphere: st
         else:
             stage = 'Manufacturing'
         for exc in ProductExchange.objects.filter(process=dpp_process):
-            if exc.product.manufacturing_info not in processes:
+            if exc.type == "waste":
+                source_process = _find_waste_treatment_market(exc.product)
+                if source_process is None:
+                    raise LookupError(
+                        f"Waste flow {exc.product} has no treatment market."
+                    )
+            else:
+                try:
+                    source_process = exc.product.manufacturing_info
+                except AttributeError:
+                    source_process = None
+            if source_process not in processes:
                 continue  # Cutoff in case max_depth was used.
             sign = 1 if exc.direction == 'in' else -1
-            source = exc.product.manufacturing_info
+            if exc.type == "waste":
+                sign *= -1
             exchanges.append({
-                "input": background_key(source) or (db_name, source.pk),
+                # look up background database by inspecting source_process
+                "input": background_key(source_process) or (db_name, source_process.pk),
                 "amount": sign * exc.amount,
                 "type": "technosphere",
                 "unit": exc.product.model.unit,
             })
             # Add transport exchange for this input product
-            if sign == 1:
-                # Only processes made by a production line have transport data
-                transports = dpp_process.functional_flow.productionline.transport
+            if exc.direction == "in" and exc.type != "waste" and transports:
                 exchanges.append(
                     make_transport_exchange(transports, exc.product, exc.amount)
                 )
@@ -649,12 +915,13 @@ def select_supply_chain(root_product, max_depth=None):
         if (max_depth and depth > max_depth) or flow.id in visited:
             return
         visited.add(flow.id)
-        
-        # Get the ManufacturingProcess for this flow
-        assert hasattr(flow, 'manufacturing_info'), (
-            f"Product {flow} has no manufacturing process!"
-        )
-        process = flow.manufacturing_info
+
+        # Get the ManufacturingProcess for this flow, or treatment market for waste flows
+        if hasattr(flow, 'manufacturing_info'):
+            process = flow.manufacturing_info
+        else:
+            process = _find_waste_treatment_market(flow)
+            assert process, f"Product {flow} has no manufacturing process!"
         processes_to_include.append(process)
         
         # Traverse upstream through exchanges
@@ -665,14 +932,23 @@ def select_supply_chain(root_product, max_depth=None):
     traverse(root_product)
     return processes_to_include
 
-def lca_calculations(activity, family: str = 'EF v3.1'):
+def filter_methods(methods: list[tuple], family: str, names=None) -> list[tuple]:
+    """The methods whose indicator name is in `names` (case-insensitive); all if names is None."""
+    if names is None:
+        return methods
+    wanted = {name.lower() for name in names}
+    return [m for m in methods if indicator_name(m, family).lower() in wanted]
+
+def lca_calculations(activity, family: str = 'EF v3.1', methods_filter=None):
     """Calculate LCA results for 1 unit of activity output. CC-BY EMPA
     
     :param activity: Brigtway activity
     :param family (str): Name of a LCIA method family
+    :param methods_filter: Indicator names (e.g. ['climate change']) to calculate;
+        None for all methods of the family.
     """
     # Select methods belonging to family
-    methods = select_methods(family)
+    methods = filter_methods(select_methods(family), family, methods_filter)
     logger.debug(f"{len(methods)} EF methods found")
     if not methods:
         logger.warning(f"No {family} methods available.")
@@ -693,32 +969,46 @@ def lca_calculations(activity, family: str = 'EF v3.1'):
         results.append((indicator_name(m, family), lca.score, bwd.methods[m].get("unit")))
     return results
 
-def create_supply_chain_lca(product):
+def has_recent_lca(product, lcia_family='EF v3.1', date=None) -> bool:
+    """Whether `product` has an LCA of `lcia_family` from `date` (default: today)
+    with a score for every indicator of the family. Used to avoid repeating
+    a calculation, e.g. after the decision support tool ran it."""
+    date = date or datetime.date.today()
+    evaluation = SustainabilityEvaluation.objects.filter(
+        product=product, impact_assessment_method=lcia_family, assessment_date=date,
+    ).first()
+    if evaluation is None:
+        return False
+    indicators = ImpactIndicator.objects.filter(indicator_set__name=lcia_family)
+    scored = SustainabilityScore.objects.filter(evaluation=evaluation).values("impact_indicator")
+    return indicators.exists() and not indicators.exclude(pk__in=scored).exists()
+
+def create_supply_chain_lca(product, lcia_family='EF v3.1', methods=None):
     """
     Create a SustainabilityEvaluation by doing LCA
     for 1 unit of `product`.
     
     :param product: The final product for which to do LCA
     :type product: Flow
+    :param methods: Indicator names to calculate (e.g. ['climate change']),
+        or None for all methods of the family.
     """
-    # Import here to avoid circular imports
-    from .models import SustainabilityEvaluation, SustainabilityScore, ImpactIndicator
-    
     setup_project()
-    lcia_family = 'EF v3.1'
     method_set = ensure_methods(lcia_family)
     evaluation, created = SustainabilityEvaluation.objects.get_or_create(
         product=product,
         functional_amount=1,
         system_boundaries='Cradle to gate LCA',
         geographical_scope='c',
-        impact_assessment_method=lcia_family, # method_set,
+        impact_assessment_method=lcia_family,
         software_used='Brightway + Lasers4MaaS tool',
         allocation_method='',
     )
     if not created:
         # Remove only the old scores of this assessment, not those of other products
         SustainabilityScore.objects.filter(evaluation=evaluation).delete()
+        evaluation.assessment_date = datetime.date.today()
+        evaluation.save(update_fields=["assessment_date"])
 
     # Create unique Brightway database
     db_name = f"dpp_{product.model.name}_{product.pk}"
@@ -743,12 +1033,9 @@ def create_supply_chain_lca(product):
     bw_activities = convert_dpp_to_brightway(processes, db.name, lca_biosphere(lcia_family))
     db.write(bw_activities)
     
-    # # Link to background database (ecoinvent, etc.)
-    # link_to_background_db(bw_activities, background_db)
-    
     # Perform LCA
     ref_activity = db.get(product.manufacturing_info.pk)
-    results = lca_calculations(ref_activity, lcia_family)
+    results = lca_calculations(ref_activity, lcia_family, methods)
     #TODO: contribution analysis
     # Create SustainabilityScores to store results
     if created:

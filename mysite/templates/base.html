@@ -35,6 +35,7 @@
         <a class="nav-link {% nav_active 'productmodel' 'productbatch' 'product_' 'productproperties' 'dppdetails' 'composition' 'flow' 'secondaryproduct' %}" href="{% url 'dpp:productmodel_list' %}"><i class="bi bi-box-seam" aria-hidden="true"></i>Products</a>
         <a class="nav-link {% nav_active 'sustainabilityevaluation' 'sustainabilityscore' 'circularity' %}" href="{% url 'dpp:sustainabilityevaluation_list' %}"><i class="bi bi-leaf" aria-hidden="true"></i>Sustainability evaluations</a>
         <a class="nav-link {% nav_active 'metadata' 'dpp_full' %}" href="{% url 'dpp:metadata_list' %}"><i class="bi bi-qr-code" aria-hidden="true"></i>Published DPPs</a>
+        <a class="nav-link {% nav_active 'welcome' 'pd_' 'kam_' 'station' 'criteria' 'values' 'calculate' 'matrix' 'wizard' 'results' 'recommend' %}" href="{% url 'dss_ui:welcome' %}"><i class="bi bi-signpost-split" aria-hidden="true"></i>Decision support</a>
 
         <div class="sidebar-label">Libraries</div>
         <a class="nav-link {% nav_active 'material' 'hazardousmaterial' %}" href="{% url 'dpp:material_list' %}"><i class="bi bi-boxes" aria-hidden="true"></i>Materials</a>

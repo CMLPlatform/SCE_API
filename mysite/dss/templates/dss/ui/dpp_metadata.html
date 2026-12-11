@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% load dss_tags %}
+{% block title %}Step 7: DPP data{% endblock %}
+
+{% block content %}
+<div style="max-width: 880px">
+  {% include "partials/ui_stepper.html" %}
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">DPP data</h1>
+      <p class="page-subtitle">For {{ alternative.name }}. Values are prefilled from your defaults. Next, the DPP publisher checks the data and creates the passports.</p>
+    </div>
+  </div>
+
+  <form method="post" novalidate>
+    {% csrf_token %}
+
+    {% include "partials/section_header.html" with title="Publishing" hint="How many passports, who issues them and how they are accessed." %}
+    {% if publisher_form.non_field_errors %}<div class="alert alert-danger">{{ publisher_form.non_field_errors }}</div>{% endif %}
+    <div class="row g-3 mb-4">
+      {% for field in publisher_form %}
+      {% if field.name != "save_as_defaults" %}
+      <div class="col-sm-6">
+        {% if field.field.widget.input_type == "checkbox" %}
+        <div class="form-check mt-4">{{ field|bs_field:"" }} <label class="form-check-label" for="{{ field.id_for_label }}">{{ field.label }}</label></div>
+        {% else %}
+        <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <span class="text-danger">*</span>{% endif %}</label>
+        {{ field|bs_field:"" }}
+        {% endif %}
+        {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+        {% if field.errors %}<div class="invalid-feedback d-block">{{ field.errors|join:", " }}</div>{% endif %}
+      </div>
+      {% endif %}
+      {% endfor %}
+    </div>
+
+    {% include "partials/section_header.html" with title="Product properties" hint="Required for a DPP. The weight is prefilled with the material weight." %}
+    <div class="row g-3 mb-4">
+      {% for field in properties_form %}
+      <div class="col-sm-4">
+        {% if field.field.widget.input_type == "checkbox" %}
+        <div class="form-check mt-4">{{ field|bs_field:"" }} <label class="form-check-label" for="{{ field.id_for_label }}">{{ field.label }}</label></div>
+        {% else %}
+        <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <span class="text-danger">*</span>{% endif %}</label>
+        {{ field|bs_field:"" }}
+        {% endif %}
+        {% if field.errors %}<div class="invalid-feedback d-block">{{ field.errors|join:", " }}</div>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+
+    {% include "partials/section_header.html" with title="DPP details" hint="Classification, warranty and take-back. Optional." %}
+    <div class="row g-3 mb-4">
+      {% for field in details_form %}
+      <div class="col-sm-6">
+        <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+        {{ field|bs_field:"" }}
+        {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+        {% if field.errors %}<div class="invalid-feedback d-block">{{ field.errors|join:", " }}</div>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="form-check mb-3">
+      {{ publisher_form.save_as_defaults|bs_field:"" }}
+      <label class="form-check-label" for="{{ publisher_form.save_as_defaults.id_for_label }}">{{ publisher_form.save_as_defaults.label }}</label>
+    </div>
+
+    {% url 'results' token=session.token as back_url %}
+    {% include "partials/wizard_nav.html" with back_url=back_url submit_label="Save and continue to publishing" %}
+  </form>
+</div>
+{% endblock %}

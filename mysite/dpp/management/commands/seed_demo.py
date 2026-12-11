@@ -20,7 +20,7 @@ from dpp.models import (
     BackgroundProcess, Company, Component, Composition, DppDetails, Emission, EnvExchange, Facility,
     ImpactCategory, ImpactIndicator, Institution, ManufacturingProcess, Material, Metadata, Process,
     ProductBatch, ProductExchange, ProductItem, ProductModel, ProductProperties,
-    ProductionLine, Publisher, SustainabilityEvaluation, SustainabilityScore,
+    ProductionLine, Publisher, SecondaryProduct, SustainabilityEvaluation, SustainabilityScore,
     Transport,
 )
 
@@ -169,8 +169,9 @@ def load_demo_data(user) -> ProductionLine:
     add(leak_test, "Electricity, medium voltage, DE", 0.05, "ener")
 
     # Stand-ins for the average market processes that normally come from the LCA
-    # database, so that every input (and the waste) has a known origin.
-    for name in [*PURCHASED, *WASTE]:
+    # database, so that every input has a known origin. Waste outputs (the scrap,
+    # and the waste of each consumable) got a waste treatment market when saved.
+    for name in PURCHASED:
         BackgroundProcess.objects.create(
             name=f"market for {name}", functional_flow=products[name], facility=supplier_site,
             database="Demo stand-in (no LCA data)", type="market",
@@ -250,6 +251,12 @@ def remove_demo_data():
         names = [FINAL_PRODUCT, *PURCHASED, *INTERMEDIATE, *WASTE]
         BackgroundProcess.objects.filter(functional_flow__productmodel__name__in=names).delete()
         ManufacturingProcess.objects.filter(functional_flow__productmodel__name__in=names).delete()  # aggregated line
+        # Waste treatment markets of the scrap and of the consumables' waste, unless
+        # other data still uses that waste (generated wastes are shared by name)
+        for waste in ProductModel.objects.filter(name__in=WASTE):
+            ProductExchange._cleanup_waste_treatment_market(waste, delete_waste_product=False)
+        for waste in SecondaryProduct.objects.filter(name__in=[f"waste {name}" for name in PURCHASED], is_waste=True):
+            ProductExchange._cleanup_waste_treatment_market(waste)
         Component.objects.filter(product__productmodel__name__in=names).delete()
         ProductModel.objects.filter(name__in=names).delete()  # also properties, composition, DPP details, evaluations
         Material.objects.filter(name__in=MATERIALS).delete()
@@ -259,20 +266,44 @@ def remove_demo_data():
 
 
 def create_dss_sessions() -> dict:
-    """Start decision-support sessions from the example platform requests.
-    Returns links to the first wizard step."""
+    """Start decision-support sessions from the example platform requests,
+    as the comparison views do. Returns links to the first wizard step.
+    The key account manager's experiments and stations are not stored."""
     from django.urls import reverse
-    from dss.serializers import ExperimentComparisonSerializer, WeldStationComparisonSerializer
-    from dss.views import calculate_kpis
+    from dss.models import Experiment, WeldingSetup, WeldStation
+    from dss.serializers import ExperimentComparisonSerializer, WeldStationSerializer
+    from dss.views import calculate_kpis, pd_kpi_input
+
+    def validated(serializer, file, **kwargs):
+        s = serializer(data=json.loads((EXAMPLES_DIR / file).read_text()), **kwargs)
+        s.is_valid(raise_exception=True)
+        return s.validated_data
+
+    # Process developer: as ExperimentComparisonInitView
+    pd_data = [pd_kpi_input(exp) for exp in validated(ExperimentComparisonSerializer, "pd_experiments.json")]
+
+    # Key account manager: as KamComparisonInitView, with unsaved experiments and
+    # stations. Setups refer to station i+1 (the IDs of an empty database).
+    experiments = {
+        data["experiment_id"]: Experiment(**data)
+        for data in validated(ExperimentComparisonSerializer, "kam_experiments.json")
+    }
+    stations = [
+        WeldStation(**data)
+        for data in validated(WeldStationSerializer, "kam_welding_stations.json", many=True)
+    ]
+    kam_data = []
+    for item in json.loads((EXAMPLES_DIR / "kam_welding_setups.json").read_text()):
+        setup = WeldingSetup(
+            experiment=experiments[item["experiment"]], station=stations[item["station"] - 1],
+            cycle_time=item["cycleTime"], scrap_rate=item["scrapRate"],
+            recyclability=item["recyclability"],
+        )
+        setup.clean()  # station power must exceed laser power
+        kam_data.append(setup.as_kpi_input())
 
     links = {}
-    for label, file, serializer, user in [
-        ("process developer", "pd_experiments.json", ExperimentComparisonSerializer, "pd"),
-        ("key account manager", "kam_welding_stations.json", WeldStationComparisonSerializer, "kam"),
-    ]:
-        data = json.loads((EXAMPLES_DIR / file).read_text())
-        validated = serializer(data=data)
-        validated.is_valid(raise_exception=True)
-        session = calculate_kpis(validated.validated_data, user=user)
-        links[label] = reverse("wizard", kwargs={"token": session.token, "step": 0})
+    for label, data, role in [("process developer", pd_data, "pd"), ("key account manager", kam_data, "kam")]:
+        session = calculate_kpis(data, role=role)
+        links[label] = reverse("wizard", kwargs={"token": session.token, "step": 1})
     return links

@@ -1,5 +1,7 @@
 from django import forms
 from django.forms import inlineformset_factory
+from .catalogue import PRODUCTIVITY_PREFIX, entries_by_key, missing_cells
+from .kpi_calc import qual_to_val
 from .models import McdaSession, Criterion, CritGroup, DecisionMatrix
 
 
@@ -70,6 +72,115 @@ class OrderingEntryField(forms.Field):
             return (a, b, intensity)
         except ValueError:
             raise forms.ValidationError("Format must be 'A, B, intensity'.")
+
+def used_group_names(session: McdaSession) -> list[str]:
+    """Names of the session's groups that hold at least one used criterion."""
+    return list(
+        session.groups.filter(criteria__used=True).distinct()
+        .order_by("pk").values_list("name", flat=True)
+    )
+
+
+QUALITATIVE_VALUES = ("low", "medium", "high")
+
+
+class ValueField(forms.Field):
+    """A number ("0.5") or an uncertain range ("0.2, 0.8").
+    Returns float | [float, float]."""
+    widget = forms.TextInput(attrs={"placeholder": "e.g. 0.5 or 0.2, 0.8"})
+
+    def to_python(self, value):
+        if value in (None, "") or (isinstance(value, str) and not value.strip()):
+            return None
+        if isinstance(value, (int, float)):
+            return float(value)
+        if isinstance(value, (list, tuple)):
+            value = ", ".join(str(v) for v in value)
+        parts = [part.strip() for part in str(value).split(",")]
+        try:
+            numbers = [float(part) for part in parts]
+        except ValueError:
+            raise forms.ValidationError("Enter a number, or a range 'min, max'.")
+        if len(numbers) == 1:
+            return numbers[0]
+        if len(numbers) != 2:
+            raise forms.ValidationError("A range must be exactly two values.")
+        if numbers[0] > numbers[1]:
+            raise forms.ValidationError("min must be ≤ max.")
+        return numbers
+
+    def prepare_value(self, value):
+        if isinstance(value, (list, tuple)):
+            return ", ".join(f"{v:g}" for v in value)
+        return value
+
+
+class QualitativeValueField(ValueField):
+    """A ValueField that also takes "low", "medium" or "high", stored as
+    0, 0.5 or 1, as the calculation does with a station's productivity KPIs."""
+    widget = forms.TextInput(attrs={"placeholder": "low, medium, high or a number",
+                                    "list": "qualitative-options"})
+
+    def to_python(self, value):
+        if isinstance(value, str) and value.strip().lower() in QUALITATIVE_VALUES:
+            return float(qual_to_val(value.strip()))
+        return super().to_python(value)
+
+
+# ------------------------------------------------------------------
+# UI step 3: values that the calculation cannot provide
+# ------------------------------------------------------------------
+
+class MissingValuesForm(forms.Form):
+    """One field per (criterion, alternative) pair the user must fill in:
+    manual criteria, and quality or productivity parameters that some
+    experiments or setups lack. Binary criteria get a yes/no choice."""
+    BINARY_CHOICES = [("", "—"), ("1", "Present"), ("0", "Missing")]
+
+    def __init__(self, session: McdaSession, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.session = session
+        self.alternatives = list(session.alternatives.order_by("pk"))
+        catalogue = entries_by_key(session.role, self.alternatives)
+        rows = {}
+        for criterion, alternative in missing_cells(session):
+            name = f"value_{criterion.pk}_{alternative.pk}"
+            initial = alternative.values.get(criterion.name)
+            entry = catalogue.get(criterion.key, {})
+            if entry.get("type") == "binary":
+                self.fields[name] = forms.ChoiceField(
+                    choices=self.BINARY_CHOICES, label=criterion.name,
+                    initial="" if initial is None else str(int(initial)),
+                )
+            elif criterion.key.startswith(PRODUCTIVITY_PREFIX):
+                self.fields[name] = QualitativeValueField(label=criterion.name, initial=initial)
+            else:
+                self.fields[name] = ValueField(label=criterion.name, initial=initial)
+            row = rows.setdefault(criterion.pk, {"criterion": criterion, "cells": {}})
+            row["cells"][alternative.pk] = name
+        # Rows with one cell per alternative (None: calculated)
+        self.rows = [
+            {
+                "criterion": row["criterion"],
+                "binary": catalogue.get(row["criterion"].key, {}).get("type") == "binary",
+                "cells": [
+                    self[row["cells"][alt.pk]] if alt.pk in row["cells"] else None
+                    for alt in self.alternatives
+                ],
+            }
+            for row in rows.values()
+        ]
+
+    def save(self) -> None:
+        alternatives = {alt.pk: alt for alt in self.alternatives}
+        criteria = {row["criterion"].pk: row["criterion"] for row in self.rows}
+        for name, value in self.cleaned_data.items():
+            _, criterion_pk, alternative_pk = name.split("_")
+            criterion = criteria[int(criterion_pk)]
+            if isinstance(value, str):  # binary choice
+                value = float(value)
+            alternatives[int(alternative_pk)].values[criterion.name] = value
+        DecisionMatrix.objects.bulk_update(alternatives.values(), ["values"])
 
 # ------------------------------------------------------------------
 # Form 0: criteria selection (always shown)
@@ -207,7 +318,7 @@ class WeightsThresholdsForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.session = session
         criteria = list(session.criteria.values_list("name", flat=True))
-        self.groups = list(session.groups.values_list("name", flat=True))
+        self.groups = used_group_names(session)
 
         if session.scenario != "random":
             # -- group_weights: weight_mode in {group, hierarchical} -----
@@ -297,9 +408,14 @@ class WeightsThresholdsForm(forms.Form):
                 session.group_weights = maybe_normalize(group_weights, session)
 
             if session.weight_mode == "hierarchical":
+                # Each criterion only in its own group
                 session.local_weights = {}
                 for group in self.groups:
-                    crit_weights = {c: d[f"local_weight_{c}"] for c in criteria}
+                    crit_weights = {
+                        c: d[f"local_weight_{c}"]
+                        for c in session.criteria.filter(group__name=group)
+                        .values_list("name", flat=True)
+                    }
                     session.local_weights[group] = maybe_normalize(crit_weights, session)
 
             if session.weight_mode == "flat":
@@ -343,7 +459,7 @@ class SamplingConfigForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.session = session
         criteria = session.criteria
-        groups = session.groups.all()
+        groups = session.groups.filter(criteria__used=True).distinct()
         n_crit = len(criteria)
         n_groups = len(groups)
 

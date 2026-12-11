@@ -1,15 +1,14 @@
-import numpy as np
 import pandas as pd
 
-from django.conf import settings
 from django.core.cache import cache
-from django.http import HttpResponse
+from django.core.exceptions import PermissionDenied
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render, reverse
 from django.views.generic import DetailView
 from rest_framework.views import APIView, View
 from rest_framework.response import Response
-from rest_framework import status
-from rest_framework.permissions import AllowAny
+from rest_framework import generics, status
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework import serializers
 from drf_spectacular.types import OpenApiTypes
@@ -17,285 +16,25 @@ from drf_spectacular.utils import OpenApiResponse, extend_schema, inline_seriali
 
 from .serializers import (
     ExperimentSerializer, ExperimentComparisonSerializer,
-    WeldStationSerializer, WeldStationComparisonSerializer,
-    McdaRequestSerializer,
+    WeldStationSerializer, WeldingSetupSerializer,
+    WeldingSetupComparisonSerializer,
+    McdaRequestSerializer, SupplyChainRequestSerializer,
 )
 from .mcda import McdaConfig, WeightConstraints, mcda, ranking_to_pairwise
-from .models import McdaSession, DecisionMatrix, Criterion, CritGroup, Results
-from .forms import KpiSelectionForm, BaseConfigForm, WeightsThresholdsForm, SamplingConfigForm
+from .models import (
+    McdaSession, DecisionMatrix, Criterion, CritGroup, Results, WeldingSetup,
+)
+from .forms import (
+    KpiSelectionForm, BaseConfigForm, WeightsThresholdsForm, SamplingConfigForm,
+    used_group_names,
+)
 from .plot import fig_to_bytes
-
-
-# -----------------------------------
-# Results view construction functions
-# -----------------------------------
-
-PLOT_TIMEOUT = 3600  # Cache storage time for figures
-
-# Define display order and labels
-RESULT_NAMES = {
-    "decision_matrix":     "Performance matrix",
-    "pairwise_prefs":      "Pairwise preference matrix",
-    "net_flow_scores":     "PROMETHEE flows & Net flow scores (NFS)",
-    "outrank_probability": "Pairwise outranking probabilities (based on NFS)",
-    "sampler_stats":       "Sampling diagnostics",
-    "win_probability":     "Winning probabilities",
-    "expected_rank":       "Expected rank (lower is better)",
-    "rank_acceptability":  "Rank acceptability indices",
-    "mean_net_flows":      "Mean net flow scores",
-    "mean_weights":        "Mean sampled weights",
-    "samples_used":        "Rejection sampling diagnostics",
-}
-
-def _format(value) -> str:
-    """Normalise numpy scalars and round floats to 4 digits for display."""
-    if isinstance(value, (np.floating, float)):
-        return f"{float(value):.4f}"
-    elif isinstance(value, (np.integer, int)):
-        return str(int(value))
-    return str(value)
-
-def _df_to_ctx(df: pd.DataFrame) -> dict:
-    return {
-        "index_name": df.index.name or "",
-        "headers": list(df.columns),
-        "rows": [
-            (str(idx), [_format(v) for v in row])
-            for idx, row in zip(df.index, df.values)
-        ],
-    }
-
-def _series_to_ctx(series: pd.Series) -> dict:
-    return {
-        "index_name": series.index.name or "",
-        "value_name": series.name or "Value",
-        "rows": [(str(idx), _format(v)) for idx, v in series.items()],
-    }
-
-def _build_sections(result: dict) -> list[dict]:
-    """Convert the data in results to a list of sections"""
-    sections = []
-    for key, label in RESULT_NAMES.items():
-        if key not in result:
-            continue
-        value = result[key]
-
-        if isinstance(value, pd.DataFrame):
-            sections.append({
-                "label": label, "type": "dataframe", "data": _df_to_ctx(value)
-            })
-        elif isinstance(value, pd.Series):
-            sections.append({
-                "label": label, "type": "series", "data": _series_to_ctx(value)
-            })
-        else:
-            sections.append({
-                "label": label, "type": "scalar", "data": _format(value)
-            })
-
-    return sections
-
-# -----------------------------------
-# KPI calculation helper functions
-# -----------------------------------
-
-# wages, electricity carbon intensity, electricity price
-country_data = pd.read_csv(settings.DATA_DIR / "country_data.csv", index_col="country")
-# price, carbon footprint of consumables
-material_data = pd.read_csv(settings.DATA_DIR / "material_data.csv", index_col="material")
-MULTIPLIERS = {"h": 1/3600, "min": 1/60, "s": 1, "kg": 1, "g": 1/1000, "mg": 10**-6, "m3": 1, "L": 1/1000}
-
-def lookup(info: str, country: str):
-    """Find the info for country in country_data
-    """
-    if country in country_data.index:
-        value = country_data.loc[country, info]
-        if value:
-            return value
-    return country_data.loc["?", info]
-
-def qual_to_val(value: str):
-    """Convert a qualitative KPI value to a number between 0-1."""
-    try:  # Try to convert to float
-        return float(value)
-    except (ValueError, TypeError):
-        mapping = {'high': 1, 'medium': 0.5, 'low': 0}
-        return mapping[value.lower()]
-
-def create_criteria(session: McdaSession, user_type: str="pd"):
-    """Create default groups and criteria"""
-    cost = CritGroup.objects.create(session=session, name="Economic")
-    sust = CritGroup.objects.create(session=session, name="Sustainability")
-    qual = CritGroup.objects.create(session=session, name="Technical quality")
-    Criterion.objects.create(session=session, name="Process energy use", group=sust, direction="min")
-    Criterion.objects.create(session=session, name="Process carbon footprint", group=sust, direction="min")
-    if user_type == "kam":
-        circ = CritGroup.objects.create(session=session, name="Circularity")
-        oper = CritGroup.objects.create(session=session, name="Productivity")
-        Criterion.objects.create(session=session, name="Total production costs", group=cost, direction="min")
-        Criterion.objects.create(session=session, name="Maintenance costs", group=cost, direction="min")
-        Criterion.objects.create(session=session, name="Production cycle time", group=oper, direction="min")
-        Criterion.objects.create(session=session, name="Product carbon footprint", group=sust, direction="min")
-        Criterion.objects.create(session=session, name="Scrap rate", group=circ, direction="min")
-        Criterion.objects.create(session=session, name="Recyclability", group=circ, direction="max")
-        return qual, oper
-    else:
-        Criterion.objects.create(session=session, name="Operating costs", group=cost, direction="min")
-    return qual, None
-
-def calculate_experiment_kpis(exp: dict, user_type: str) -> dict:
-    """
-    Compute the KPI values for a single experiment or alternative.
-
-    Converts consumable flow rates to absolute usage, then derives cost,
-    energy-use, and carbon-footprint KPIs shared by all users. For the
-    KAM user, additionally accounts for scrap-adjusted yield, maintenance
-    and material costs, amortized CAPEX, and operational-efficiency KPIs.
-
-    Parameters:
-        exp: A single experiment's raw data (one entry of `valid_data`),
-            containing weld parameters, consumables, quality parameters,
-            and for KAM: materials, operational efficiency data.
-        user_type: Either "pd" or "kam". Determines the KPI set.
-
-    Returns:
-        dict: KPI name -> value, ready to store as a DecisionMatrix row.
-
-    Raises:
-        RuntimeError: If a consumable's quantity/time unit or material
-            name is not recognised.
-    """
-    processing_time = exp["weldLength"] / exp["weldSpeed"]
-    consumables_use = {}
-    for cons in exp["consumables"]:
-        qnt_unit, time_unit = cons["unit"].split("/")
-        if qnt_unit not in MULTIPLIERS:
-            raise RuntimeError(f"Cannot process unit '{qnt_unit}'")
-        elif time_unit not in MULTIPLIERS:
-            raise RuntimeError(f"Cannot process unit '{time_unit}'")
-        elif cons["name"] not in material_data.index:
-            raise RuntimeError(f"Material '{cons["name"]}' not recognised.")
-        amount = MULTIPLIERS[qnt_unit] * cons["flowRate"] * \
-                processing_time * MULTIPLIERS[time_unit]
-        consumables_use[cons["name"]] = amount
-
-    if user_type == "kam":
-        cycle_time = exp["cycleTime"]
-        yield_rate = 1 - exp["scrapRate"]
-        if yield_rate == 0:
-            raise ZeroDivisionError
-    else:  # Simplifications for the PD user
-        cycle_time = processing_time
-        yield_rate = 1
-    consumables_costs = sum([
-        amount * material_data.loc[cons, "price"]
-        for cons, amount in consumables_use.items()
-    ])
-    labour_costs = cycle_time/3600 * lookup("wages", exp["country"]) * 3
-    process_energy_use = (
-        processing_time * exp["laserPowerkW"]
-        + cycle_time * exp["weldingStationPowerkW"]
-    ) / 3600
-    operating_costs = consumables_costs + labour_costs + (
-        process_energy_use * lookup("electricity_price", exp["country"])
-    )
-    consumables_footprint = sum([
-        amount * material_data.loc[cons, "CO2eq"]
-        for cons, amount in consumables_use.items()
-    ])
-    proc_carbon_footprint = consumables_footprint + (
-        process_energy_use * lookup("electricity_CO2eq", exp["country"])
-    )
-    if user_type == "kam":
-        annual_production = 240 * 16 * 3600 / cycle_time
-        operating_costs += exp["maintenanceCosts"] / annual_production
-        material_costs = sum([
-            mat["weight"] * material_data.loc[mat["name"], "price"]
-            for mat in exp["materials"]
-        ])
-        material_footprint = sum([
-            mat["weight"] * material_data.loc[mat["name"], "CO2eq"]
-            for mat in exp["materials"]
-        ])
-        service_life = 15
-        CAPEX = 5860000 / 3
-        amortized_capex = CAPEX / (service_life * annual_production)
-        total_production_costs = (
-            operating_costs + material_costs + amortized_capex
-        ) / yield_rate
-        prod_carbon_footprint = (
-            (proc_carbon_footprint + material_footprint) / yield_rate
-        )
-
-    # Create dict of KPIs
-    kpi_dict = {
-        "Process energy use": process_energy_use,
-        "Operating costs": operating_costs,
-        "Process carbon footprint": proc_carbon_footprint,
-    }
-    for kpi in exp["qualityParameters"]:
-        kpi_dict[kpi["name"]] = kpi["value"]
-    if user_type == "kam":
-        kam_kpis = {
-            "Maintenance costs": exp["maintenanceCosts"],
-            "Scrap rate": exp["scrapRate"],
-            "Recyclability": qual_to_val(exp["recyclability"]),
-            "Production cycle time": cycle_time,
-            "Total production costs": total_production_costs,
-            "Product carbon footprint": prod_carbon_footprint,
-        }
-        kpi_dict.update(kam_kpis)
-        for kpi in exp["productivity"]:
-            kpi_dict[kpi["name"]] = qual_to_val(kpi["value"])
-
-    return kpi_dict
-
-def calculate_kpis(valid_data: list, user: str="pd") -> McdaSession:
-    """
-    Calculate the KPIs (criteria) of interest for user (pd or kam)
-    and attach these to a new McdaSession.
-
-    Creates the session's criteria groups (via `create_criteria`),
-    registers the dynamic quality parameters 
-    and for KAM, operational efficiency criteria. 
-    Then convert each experiment in `valid_data` to a DecisionMatrix row.
-
-    Args:
-        valid_data: List of validated expemcdariment dicts, as produced by
-            the PD or KAM serializer. All entries are assumed to share
-            the same set of quality parameters / operational-efficiency
-            criteria as `valid_data[0]`.
-        user: Either "pd" or "kam". Determines which criteria are
-            created and which KPIs are calculated per experiment.
-
-    Returns:
-        McdaSession: The newly created session, with criteria, groups,
-        and one DecisionMatrix row per experiment attached.
-    """
-    # Start a session and initiate groups and criteria
-    session = McdaSession.objects.create()
-    quality_group, oper_group = create_criteria(session, user_type=user)
-    for kpi in valid_data[0]["qualityParameters"]:
-        Criterion.objects.create(
-            session=session, name=kpi["name"],
-            group=quality_group, direction=kpi["target"],
-        )
-    if oper_group:
-        for kpi in valid_data[0]["productivity"]:
-            Criterion.objects.create(
-                session=session, name=kpi["name"],
-                group=oper_group, direction=kpi["target"],
-            )
-    
-    # Extract data from all experiments, compute and store KPIs
-    alternative_prefix = "Experiment #" if user=="pd" else "Welding station #"
-    for experiment in valid_data:
-        kpi_dict = calculate_experiment_kpis(experiment, user)
-        name = alternative_prefix + str(experiment["experimentId"])
-        DecisionMatrix.objects.create(
-            session=session, name=name, values=kpi_dict
-        )
-    return session
+from .ui_views import ROLES, steps
+from .kpi_calc import (
+    PLOT_TIMEOUT, RESULT_NAMES, _build_sections,
+    lookup, qual_to_val, PD_STATION_DEFAULTS, pd_kpi_input,
+    create_criteria, calculate_experiment_kpis, calculate_kpis,
+)
 
 # -----------------------------------
 # Context definitions for forms
@@ -350,7 +89,11 @@ def step2_context(session) -> dict:
     Dynamic context for step 2 — depends on session choices.
     """
     directions = {crit.name: crit.direction for crit in session.criteria}
-    group_names = list(session.groups.values_list("name", flat=True))
+    group_names = used_group_names(session)
+    criteria_by_group = {
+        group: list(session.criteria.filter(group__name=group).values_list("name", flat=True))
+        for group in group_names
+    }
 
     threshold_hint = (
         "PROMETHEE requires an indifference and preference threshold per criterion "
@@ -362,6 +105,7 @@ def step2_context(session) -> dict:
     return {
         "criteria": directions,
         "groups": group_names,
+        "criteria_by_group": criteria_by_group,
         "threshold_hint": threshold_hint,
         "weight_range": session.scenario.startswith("bounded"),
     }
@@ -399,6 +143,16 @@ class OpenApiView(APIView):
     permission_classes = [AllowAny]
     throttle_classes = [AnonRateThrottle]
 
+@extend_schema(tags=["Decision support"])
+class ExperimentCreateView(OpenApiView, generics.CreateAPIView):
+    """Stores an experiment, returns it including its ID."""
+    serializer_class = ExperimentSerializer
+
+@extend_schema(tags=["Decision support"])
+class WeldStationCreateView(OpenApiView, generics.CreateAPIView):
+    """Stores a weld station, returns it including its ID."""
+    serializer_class = WeldStationSerializer
+
 @extend_schema(tags=["Decision support"], request=ExperimentSerializer, responses={200: OpenApiTypes.OBJECT})
 class ExperimentKpiView(OpenApiView):
     """Receives an experiment, returns a KPI set."""
@@ -406,18 +160,31 @@ class ExperimentKpiView(OpenApiView):
         serializer = ExperimentSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        kpi_dict = calculate_experiment_kpis(serializer.validated_data, "pd")
+        data = pd_kpi_input(serializer.validated_data)
+        kpi_dict = calculate_experiment_kpis(data, "pd")
         return Response(kpi_dict, status=status.HTTP_200_OK)
 
-@extend_schema(tags=["Decision support"], request=WeldStationSerializer, responses={200: OpenApiTypes.OBJECT})
-class WeldStationKpiView(OpenApiView):
-    """Receives a weld station, returns a KPI set."""
+@extend_schema(tags=["Decision support"], request=WeldingSetupSerializer,
+               responses={201: OpenApiTypes.OBJECT})
+class WeldingSetupKpiView(OpenApiView):
+    """Receives an experiment ID, weld station ID, and setup parameters.
+    Stores the combination, returns its KPI set and supply chain ID."""
+    permission_classes = [IsAuthenticated]
+
     def post(self, request):
-        serializer = WeldStationSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        from .lca import build_supply_chain  # Import here: loads Brightway (slow)
 
-        kpi_dict = calculate_experiment_kpis(serializer.validated_data, "kam")
-        return Response(kpi_dict, status=status.HTTP_200_OK)
+        serializer = WeldingSetupSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        setup = serializer.save()
+        data = setup.as_kpi_input()
+
+        results = {
+            "setup_id": setup.pk,
+            "kpis": calculate_experiment_kpis(data, "kam"),
+            "chain_id": build_supply_chain(data, request.user).pk,
+        }
+        return Response(results, status=status.HTTP_201_CREATED)
 
 @extend_schema(tags=["Decision support"], request=ExperimentSerializer(many=True),
                responses={302: OpenApiResponse(description="Redirect to the MCDA wizard.")})
@@ -427,71 +194,123 @@ class ExperimentComparisonInitView(OpenApiView):
         serializer = ExperimentComparisonSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        session = calculate_kpis(serializer.validated_data)
+        session = calculate_kpis(
+            [pd_kpi_input(exp) for exp in serializer.validated_data]
+        )
 
         return redirect(
-            reverse("wizard", kwargs={"token": session.token, "step": 0})
+            reverse("wizard", kwargs={"token": session.token, "step": 1})
         )
-        return Response({"session_id": str(session.token)}, status=status.HTTP_201_CREATED)
 
-@extend_schema(tags=["Decision support"], request=WeldStationSerializer(many=True), responses={201: inline_serializer("McdaSessionId", {"session_id": serializers.UUIDField()})})
+@extend_schema(tags=["Decision support"], request=WeldingSetupSerializer(many=True), responses={201: inline_serializer("McdaSessionId", {"session_id": serializers.UUIDField()})})
 class KamComparisonInitView(OpenApiView):
-    """Receives a weld station list, returns an MCDA session ID."""
+    """Receives a list of (experiment ID, weld station ID) pairs,
+    returns an MCDA session ID. The pairs are not stored."""
     def post(self, request):
-        serializer = WeldStationComparisonSerializer(data=request.data)
+        serializer = WeldingSetupComparisonSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        session = calculate_kpis(serializer.validated_data, user="kam")
+        valid_data = [
+            WeldingSetup(**item).as_kpi_input()
+            for item in serializer.validated_data
+        ]
+        session = calculate_kpis(valid_data, role="kam")
 
         return Response({"session_id": str(session.token)}, status=status.HTTP_201_CREATED)
-        return redirect(
-            reverse("wizard", kwargs={"token": session.token, "step": 0})
-        )
+
+def check_session_access(request, session: McdaSession) -> None:
+    """Sessions made in the UI belong to their user; API sessions (no user)
+    are open to anyone with the token."""
+    if session.user_id is None:
+        return
+    if not request.user.is_authenticated:
+        raise PermissionDenied
+    if session.user_id != request.user.id and not request.user.is_staff:
+        raise Http404("No such decision session.")
+
+
+def ui_session_context(session: McdaSession, current: str) -> dict:
+    """Stepper of the UI workflow, for sessions made in the UI."""
+    if session.user_id is None:
+        return {}
+    return {"ui_steps": steps(session, session.role, current),
+            "role_name": ROLES.get(session.role, "")}
+
 
 class McdaWizardView(View):
-    """View multiple forms, guiding the user in seting up MCDA configuration"""
+    """View multiple forms, guiding the user in seting up MCDA configuration.
+
+    Steps: 1 KPI selection (sessions from the API only; the UI has its own
+    criteria and missing-values steps), 2 analysis setup, 3 weights and
+    thresholds, 4 sampling and ranking (uncertain scenarios only).
+    """
+    FIRST_STEP = 1
+    LAST_STEP = 4
+
     def _next_step(self, current_step: int, session: McdaSession) -> int | None:
         """Decision tree: select the next form"""
-        if current_step < 2:  # Form 0 and 1 are always shown
+        if current_step < 3:  # Forms 1 and 2 are always shown
             return current_step + 1
-        if current_step == 2:
-            if session.scenario != "deterministic":
-                return 3
-            return None  # deterministic: skip Form 3
-        return None  # step 3 is always the last
+        if current_step == 3:
+            # Sampling is needed for uncertain weights or uncertain values
+            if session.scenario != "deterministic" or session.has_uncertain_values():
+                return 4
+            return None  # deterministic: skip Form 4
+        return None  # step 4 is always the last
     
     def get_form(self, step: int, session: McdaSession, data=None):
         """Returns the right form for the current step."""
-        if step == 0:
+        if step == 1:
             return KpiSelectionForm(session, data)
-        elif step == 1:
-            return BaseConfigForm(data)
         elif step == 2:
-            return WeightsThresholdsForm(session, data)
+            return BaseConfigForm(data)
         elif step == 3:
+            return WeightsThresholdsForm(session, data)
+        elif step == 4:
             return SamplingConfigForm(session, data)
 
     def get_context(self, step: int, session: McdaSession, **kwargs):
-        if step == 0:
+        if step == 1:
             context = {"groups": kwargs["form"].groups}
-        elif step == 1:
-            context = step1_context()
         elif step == 2:
-            context = step2_context(session)
+            context = step1_context()
         elif step == 3:
+            context = step2_context(session)
+        elif step == 4:
             context = step3_context(session)
         context.update(kwargs)
         context["session"] = session
+        context.update(ui_session_context(session, "mcda"))
+        if context.get("ui_steps") and step == 2:
+            # UI sessions come from the performance matrix
+            context["back_url"] = reverse("dss_ui:matrix", kwargs={"token": session.token})
         return context
 
-    def get(self, request, token, step: int):
+    def _check(self, request, token, step: int):
+        """The session, or a response to return instead."""
+        if not self.FIRST_STEP <= step <= self.LAST_STEP:
+            raise Http404("No such step.")
         session = get_object_or_404(McdaSession, token=token)
+        check_session_access(request, session)
+        if session.user_id is not None:
+            if step == 1:  # The UI selects criteria in its own steps
+                return session, redirect("dss_ui:criteria", token=token)
+            if session.status not in (McdaSession.Status.CALCULATED, McdaSession.Status.COMPLETE):
+                return session, redirect("dss_ui:calculate", token=token)
+        return session, None
+
+    def get(self, request, token, step: int):
+        session, response = self._check(request, token, step)
+        if response:
+            return response
         form = self.get_form(step, session)
         context = self.get_context(step, session=session, form=form)
         return render(request, f"dss/step_{step}.html", context)
 
     def post(self, request, token, step: int):
-        session = get_object_or_404(McdaSession, token=token)
+        session, response = self._check(request, token, step)
+        if response:
+            return response
         form = self.get_form(step, session, data=request.POST)
 
         if not form.is_valid():
@@ -527,28 +346,39 @@ class McdaWizardView(View):
                 'sections': _build_sections(results),
             }
         )
+        session.status = McdaSession.Status.COMPLETE
+        session.save(update_fields=["status"])
         return redirect('results', token=token)
-        return Response(response_data, status=status.HTTP_200_OK)
 
 
 class McdaResultsView(DetailView):
-    """View figures and tables of MCDA results"""
+    """View figures and tables of MCDA results.
+    For UI sessions also: PD recommends experiments, KAM creates DPPs."""
     model = Results
     template_name = "dss/results.html"
     context_object_name = 'result'
 
     def get_object(self, queryset=None):
-        return get_object_or_404(Results, session__token=self.kwargs["token"])
+        result = get_object_or_404(Results, session__token=self.kwargs["token"])
+        check_session_access(self.request, result.session)
+        return result
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         result = self.object
+        session = result.session
         context.update({
-            "session": result.session,
+            "session": session,
             "title": result.title + " MCDA results",
             "plot_names": result.plots,
             "sections": result.sections,
+            # The first settings step: criteria selection for API sessions
+            "settings_step": 2 if session.user_id else 1,
         })
+        context.update(ui_session_context(session, "results"))
+        if session.user_id:
+            context["alternatives"] = session.alternatives.select_related(
+                "experiment", "production_line").order_by("pk")
         return context
 
 
@@ -658,3 +488,18 @@ class McdaCalculationView(OpenApiView):
             return Response({"Error": e}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response(self.serialize_results(result), status=status.HTTP_200_OK)
+
+
+@extend_schema(tags=["Decision support"], request=SupplyChainRequestSerializer,
+               responses={201: inline_serializer("SupplyChainCreated", {"chain_id": serializers.IntegerField()})})
+class SupplyChainCreateView(APIView):
+    """Receives process names and parameters, returns a supply chain ID"""
+    def post(self, request):
+        from .lca import build_supply_chain  # Import here: loads Brightway (slow)
+
+        serializer = SupplyChainRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data  # contains UncertainValue objects
+
+        line = build_supply_chain(data, request.user)
+        return Response({"chain_id": line.pk}, status=status.HTTP_201_CREATED)

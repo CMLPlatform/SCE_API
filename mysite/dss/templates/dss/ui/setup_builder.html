@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% load dss_tags %}
+{% block title %}Step 1: Welding setups{% endblock %}
+
+{% block content %}
+<div>
+  {% include "partials/ui_stepper.html" %}
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">Welding setups</h1>
+      <p class="page-subtitle">Each column is one setup: an experiment on a welding station. Recommended experiments are listed first.</p>
+    </div>
+    <div class="page-actions">
+      <a class="btn btn-outline-secondary" href="{% url 'dss_ui:stations' %}"><i class="bi bi-gear-wide-connected" aria-hidden="true"></i>Stations</a>
+      <a class="btn btn-outline-secondary" href="{% url 'dss_ui:station_create' %}?next={{ request.get_full_path|urlencode }}" title="Unsaved changes to the setups are lost"><i class="bi bi-plus-lg" aria-hidden="true"></i>New station</a>
+    </div>
+  </div>
+
+  <form method="post" novalidate id="setup-form">
+    {% csrf_token %}
+    {{ formset.management_form }}
+    {% if formset.non_form_errors %}<div class="alert alert-danger">{{ formset.non_form_errors|join:" " }}</div>{% endif %}
+
+    <datalist id="recyclability-options"><option value="low"><option value="medium"><option value="high"></datalist>
+
+    <div class="table-card mb-3">
+      <div class="table-responsive">
+        <table class="table table-sce align-top" id="setup-table">
+          <thead>
+            <tr data-row="title">
+              <th scope="col" style="min-width: 180px"><span class="visually-hidden">Field</span></th>
+              {% for form in formset %}<th scope="col" style="min-width: 220px">Setup {{ forloop.counter }}</th>{% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% with first=formset.empty_form %}
+            {% for name in "experiment station cycle_time scrap_rate recyclability preprocesses postprocesses"|split %}
+            <tr data-row="{{ name }}">
+              <th scope="row" class="fw-normal">
+                {% with field=first|get_field:name %}{{ field.label }}{% if field.field.required %} <span class="text-danger" title="required">*</span>{% endif %}
+                {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}{% endwith %}
+              </th>
+              {% for form in formset %}
+              {% with field=form|get_field:name %}
+              <td>
+                {{ field|bs_field }}
+                {% if field.errors %}<div class="invalid-feedback d-block">{{ field.errors|join:", " }}</div>{% endif %}
+                {% if name == "experiment" %}
+                {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
+                {% if form.non_field_errors %}<div class="text-danger small mt-1">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+                {% endif %}
+              </td>
+              {% endwith %}
+              {% endfor %}
+            </tr>
+            {% endfor %}
+            {% if first.productivity_names %}
+            <tr data-row="productivity-title"><th scope="row" colspan="100" class="pt-3">Productivity <span class="fw-normal text-secondary">— leave empty to use the station's value</span></th></tr>
+            {% for field in first.productivity_fields %}
+            <tr data-row="{{ field.name }}">
+              <th scope="row" class="fw-normal">{{ field.label }}</th>
+              {% for form in formset %}
+              {% with f=form|get_field:field.name %}
+              <td>{{ f|bs_field }}{% if f.errors %}<div class="invalid-feedback d-block">{{ f.errors|join:", " }}</div>{% endif %}</td>
+              {% endwith %}
+              {% endfor %}
+            </tr>
+            {% endfor %}
+            {% endif %}
+            <tr data-row="DELETE">
+              <th scope="row" class="fw-normal">Remove</th>
+              {% for form in formset %}<td>{{ form.DELETE|bs_field }}</td>{% endfor %}
+            </tr>
+            {% endwith %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    {# Cells of a new column, one template per row (see the script below) #}
+    {% with form=formset.empty_form %}
+    <template data-row="title"><th scope="col" style="min-width: 220px">New setup</th></template>
+    {% for name in "experiment station cycle_time scrap_rate recyclability preprocesses postprocesses"|split %}
+    <template data-row="{{ name }}"><td>{{ form|get_field:name|bs_field }}{% if name == "experiment" %}{% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}{% endif %}</td></template>
+    {% endfor %}
+    {% for field in form.productivity_fields %}<template data-row="{{ field.name }}"><td>{{ field|bs_field }}</td></template>{% endfor %}
+    <template data-row="DELETE"><td>{{ form.DELETE|bs_field }}</td></template>
+    {% endwith %}
+
+    <button type="button" class="btn btn-outline-secondary" id="add-setup"><i class="bi bi-plus-lg" aria-hidden="true"></i>Add setup</button>
+
+    {% url 'dss_ui:stations' as back_url %}
+    {% include "partials/wizard_nav.html" with back_url=back_url %}
+  </form>
+</div>
+{% endblock %}
+
+{% block extra_js_end %}
+<script>
+(function () {
+  const form = document.getElementById("setup-form");
+  const total = form.querySelector("input[name$='-TOTAL_FORMS']");
+  const table = document.getElementById("setup-table");
+  document.getElementById("add-setup").addEventListener("click", () => {
+    const index = parseInt(total.value, 10);
+    form.querySelectorAll("template[data-row]").forEach(template => {
+      const row = table.querySelector(`tr[data-row="${template.dataset.row}"]`);
+      if (!row) return;
+      const html = template.innerHTML.replaceAll("__prefix__", index);
+      row.insertAdjacentHTML("beforeend", html);
+    });
+    total.value = index + 1;
+  });
+})();
+</script>
+{% endblock %}
