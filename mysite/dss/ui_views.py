@@ -95,7 +95,7 @@ class UiContextMixin(LoginRequiredMixin):
 # -----------------------------------
 
 class WelcomeView(UiContextMixin, TemplateView):
-    template_name = "dss/ui/welcome.html"
+    template_name = "dss/welcome.html"
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -133,7 +133,7 @@ def experiment_groups(experiments) -> list[dict]:
 class ExperimentSelectView(UiContextMixin, View):
     step_key = "select"
     role = McdaSession.Role.PD
-    template_name = "dss/ui/experiment_select.html"
+    template_name = "dss/experiment_select.html"
 
     def render_page(self, request, session, selected):
         groups = experiment_groups(Experiment.objects.order_by("experiment_id"))
@@ -186,7 +186,7 @@ class StationListView(UiContextMixin, ListView):
     step_key = "stations"
     role = McdaSession.Role.KAM
     model = WeldStation
-    template_name = "dss/ui/station_list.html"
+    template_name = "dss/station_list.html"
     ordering = ["name", "pk"]
 
     def get_context_data(self, **kwargs):
@@ -206,7 +206,7 @@ class StationCreateView(UiContextMixin, CreateView):
     role = McdaSession.Role.KAM
     model = WeldStation
     form_class = StationCreateForm
-    template_name = "dss/ui/station_form.html"
+    template_name = "dss/station_form.html"
 
     def next_url(self) -> str | None:
         url = self.request.POST.get("next") or self.request.GET.get("next")
@@ -262,7 +262,7 @@ class StationEditView(LoginRequiredMixin, View):
 class SetupBuilderView(UiContextMixin, View):
     step_key = "select"
     role = McdaSession.Role.KAM
-    template_name = "dss/ui/setup_builder.html"
+    template_name = "dss/setup_builder.html"
 
     def render_page(self, request, session, formset):
         return render(request, self.template_name, self.ui_context(session, formset=formset))
@@ -313,7 +313,7 @@ class SetupBuilderView(UiContextMixin, View):
 
 class CriteriaSelectView(UiContextMixin, View):
     step_key = "criteria"
-    template_name = "dss/ui/criteria_select.html"
+    template_name = "dss/criteria_select.html"
 
     def get(self, request, token):
         session = get_user_session(request, token)
@@ -387,7 +387,7 @@ def sync_criteria(session, entries: list[dict]) -> None:
 
 class MissingValuesView(UiContextMixin, View):
     step_key = "values"
-    template_name = "dss/ui/missing_values.html"
+    template_name = "dss/missing_values.html"
 
     def get(self, request, token):
         session = get_user_session(request, token)
@@ -413,7 +413,7 @@ class MissingValuesView(UiContextMixin, View):
 
 class CalculateView(UiContextMixin, View):
     step_key = "matrix"
-    template_name = "dss/ui/calculating.html"
+    template_name = "dss/calculating.html"
 
     def get(self, request, token):
         session = get_user_session(request, token)
@@ -501,7 +501,7 @@ def matrix_rows(session) -> list[dict]:
 
 class PerformanceMatrixView(UiContextMixin, View):
     step_key = "matrix"
-    template_name = "dss/ui/performance_matrix.html"
+    template_name = "dss/performance_matrix.html"
 
     def get(self, request, token):
         session = get_user_session(request, token)
@@ -541,7 +541,7 @@ class DppMetadataView(UiContextMixin, View):
     """Collect the data a DPP needs for the supply chain of one alternative,
     then continue on the Publisher page of the dpp app."""
     step_key = "dpp"
-    template_name = "dss/ui/dpp_metadata.html"
+    template_name = "dss/dpp_metadata.html"
 
     def objects(self, request, token, pk):
         session = get_user_session(request, token)
