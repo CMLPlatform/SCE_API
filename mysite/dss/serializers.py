@@ -8,7 +8,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.serializers import ValidationError
 from .models import (  # McdaSession for choices lists
-    McdaSession, Experiment, WeldStation, WeldingSetup, validate_setup_power,
+    McdaSession, Experiment, WeldStation, WeldingSetup, validate_cycle_time, validate_setup_power,
 )
 from dpp.models import Company, Transport
 from api.serializers import CompanySerializer
@@ -275,10 +275,8 @@ class WeldingSetupSerializer(serializers.ModelSerializer):
         )
 
     def validate(self, data):
-        try:
-            validate_setup_power(data["experiment"], data["station"])
-        except DjangoValidationError as e:
-            raise ValidationError(e.messages)
+        validate_setup_power(data["experiment"], data["station"])
+        validate_cycle_time(data["experiment"], data["cycle_time"])
         return data
 
 class WeldingSetupComparisonSerializer(serializers.ListSerializer):

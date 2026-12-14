@@ -175,11 +175,8 @@ AUTH_PASSWORD_VALIDATORS = [
 # https://docs.djangoproject.com/en/5.2/topics/i18n/
 
 LANGUAGE_CODE = 'en-us'
-
 TIME_ZONE = 'Europe/Brussels'
-
 USE_I18N = True
-
 USE_TZ = True
 
 
@@ -215,6 +212,9 @@ REST_FRAMEWORK = {
         "anon": env.str("DJANGO_ANON_THROTTLE", default="30/minute"),
     },
 }
+
+# DSS settings
+DSS_RUN_LCA = False  # Always run LCA, also for experiment footprints.
 
 # OpenAPI schema (drf-spectacular). The schema and docs pages are public.
 # They show the API structure only, not data.

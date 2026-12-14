@@ -98,6 +98,16 @@ def validate_setup_power(experiment: Experiment, station: WeldStation):
             f"experiment's laser power ({experiment.laser_power_kw} kW)."
         )
 
+def validate_cycle_time(experiment: Experiment, cycle_time: float):
+    """A cycle must at least last the welding itself: weld length / weld speed (s)."""
+    weld_time = experiment.weld_length / experiment.weld_speed
+    if cycle_time < weld_time:
+        raise ValidationError(
+            {"cycle_time": f"The cycle time ({cycle_time:g} s) cannot be shorter than the "
+                           f"welding time of the experiment ({weld_time:.3g} s: "
+                           f"{experiment.weld_length:g} mm at {experiment.weld_speed:g} mm/s)."}
+        )
+
 class WeldingSetup(models.Model):
     """Combination of one experiment and one weld station."""
     experiment = models.ForeignKey(Experiment, on_delete=models.CASCADE, related_name="setups")
@@ -116,6 +126,8 @@ class WeldingSetup(models.Model):
     def clean(self):
         if self.experiment_id and self.station_id:  # else: a field error is reported
             validate_setup_power(self.experiment, self.station)
+        if self.experiment_id and self.cycle_time is not None:
+            validate_cycle_time(self.experiment, self.cycle_time)
 
     def merged_productivity(self) -> list[dict]:
         """Productivity KPIs of the station, completed or overruled

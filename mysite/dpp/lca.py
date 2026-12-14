@@ -682,7 +682,7 @@ def convert_brightway_to_background(database):
                 or production.get("product")
                 or activity_name + " service"
             )
-            unit = production.get("unit")
+            unit = production.get("unit") or activity.get("unit")
             amount = production.get("amount")
             if not product_name or not unit or amount is None or not activity_name:
                 raise ValueError(

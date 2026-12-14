@@ -902,9 +902,11 @@ class BackgroundProcess(ManufacturingProcess):
         if self.facility:
             super().clean()
 
-        # Check if database and db_code combination is unique
+        # Check if database and db_code combination is unique. Waste treatment
+        # markets are exempt: several wastes can share one treatment activity,
+        # e.g. the municipal incineration fallback.
         if self.database and self.db_code:
-            if BackgroundProcess.objects.filter(
+            if not self.is_waste_treatment_market() and BackgroundProcess.objects.filter(
                 database=self.database, db_code=self.db_code,
             ).exclude(pk=self.pk).exists():
                 raise ValidationError({
@@ -919,6 +921,12 @@ class BackgroundProcess(ManufacturingProcess):
                 raise ValidationError({
                     "name": f"Already exists in database {self.database}."
                 })
+
+    def is_waste_treatment_market(self) -> bool:
+        """Whether this process takes a waste as input (a waste treatment market)."""
+        return bool(self.pk) and self.prod_exchanges.filter(
+            direction="in", type="waste"
+        ).exists()
 
     def save(self, *args, **kwargs):
         self.full_clean()  # This will call clean() and validate the model

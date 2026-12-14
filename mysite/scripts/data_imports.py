@@ -1,5 +1,6 @@
 """To run this script, use `python manage.py runscript data_imports`
 """
+import ast
 import pickle
 from pathlib import Path
 import pandas as pd
@@ -54,7 +55,11 @@ def run():
     # Create background for materials, consumables, electricity, pre-, post-processes
     with open(settings.DATA_DIR / "consumables_data.pkl", "rb") as f:
         background_data = pickle.load(f)
-        lca.create_background_processes(background_data)
+    # Read keys stored as stringified tuples, e.g. "('db', 'code')"
+    background_data = {ast.literal_eval(key): value for key, value in background_data.items()}
+    lca.create_background_processes(background_data)
     with open(settings.DATA_DIR / "prepostprocess_data.pkl", "rb") as f:
         prepost_data = pickle.load(f)
-        lca.create_background_processes(prepost_data)
+    # Read keys stored as stringified tuples, e.g. "('db', 'code')"
+    prepost_data = {ast.literal_eval(key): value for key, value in prepost_data.items()}
+    lca.create_background_processes(prepost_data)
