@@ -7,8 +7,7 @@ import pandas as pd
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
-from django.test import TestCase
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from ..models import *
@@ -1069,6 +1068,22 @@ class PublisherTests(SupplyChainTestCase):
             self.assertEqual(md.access_link, "https://dpp.example/" + nr)
             self.assertEqual(md.issuer_id, self.issuer.pk)
             self.assertEqual(md.reo_id, self.reo.pk)
+
+    @override_settings(SITE_URL="https://dpp.host.example")
+    def test_access_link_base_defaults_to_site_url(self):
+        publisher = Publisher(credential_format="json_ld")
+        self.assertEqual(publisher.access_link_base, "https://dpp.host.example/dpp/final/")
+        # An emptied base falls back to the site's DPP address
+        nr = str(uuid.uuid4())
+        self.publisher.access_link_base = ""
+        self.publisher.registration_numbers = nr
+        self.publisher.status = 5
+        self.publisher.create_dpps()
+        md = Metadata.objects.get(registration_number=nr)
+        self.assertEqual(md.access_link, f"https://dpp.host.example/dpp/final/{nr}")
+        from django.urls import resolve  # The link opens the full DPP page
+        match = resolve(md.access_link.removeprefix("https://dpp.host.example") + "/")
+        self.assertEqual((match.view_name, str(match.kwargs["pk"])), ("dpp:dpp_full", nr))
 
     def test_create_dpps_does_nothing_when_pipeline_incomplete(self):
         self.publisher.registration_numbers = ",".join(str(uuid.uuid4()) for _ in range(2))

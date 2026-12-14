@@ -198,7 +198,7 @@ def load_demo_data(user) -> ProductionLine:
     gtin = gtin13("200000000001")
     publisher = Publisher.objects.create(
         production_line=line, amount=50, gtin=gtin, issuer=manufacturer, reo=manufacturer, version="1.0",
-        language="EN", access_link_base="https://www.l4m-dss.eu/dpp/final/", credential_format="json_ld",
+        language="EN", credential_format="json_ld",  # access_link_base: default from SITE_URL
         storage_location=2, audit_trail_mechanism=1, update_interval="E",
     )
     run_publishing_steps_1_to_4(line, publisher)

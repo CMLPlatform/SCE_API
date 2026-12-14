@@ -301,7 +301,7 @@ class SetupBuilderView(UiContextMixin, View):
             setups = formset.save()
             for setup in setups:
                 alternative = session.alternatives.filter(setup=setup).first()
-                name = f"Setup {setup.pk}: {setup.experiment} on {setup.station}"[:100]
+                name = str(setup)[:100]
                 if alternative is None:
                     DecisionMatrix.objects.create(
                         session=session, name=name, setup=setup, experiment=setup.experiment,

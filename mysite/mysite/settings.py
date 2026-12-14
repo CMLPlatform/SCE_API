@@ -74,6 +74,10 @@ SECURE_SSL_REDIRECT = env.bool("DJANGO_SECURE_SSL_REDIRECT", default=False)
 SECURE_HSTS_SECONDS = env.int("DJANGO_SECURE_HSTS_SECONDS", default=0)
 CSRF_TRUSTED_ORIGINS = env.list("DJANGO_CSRF_TRUSTED_ORIGINS", default=[])
 
+# Public address of the site, without trailing slash. Used for links that
+# leave the site, such as the access links of published DPPs.
+SITE_URL = env.str("DJANGO_SITE_URL", default="https://www.l4m-dss.eu").rstrip("/")
+
 
 # Application definition
 

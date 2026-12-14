@@ -2,8 +2,9 @@ from collections import defaultdict
 import datetime
 import numpy as np
 import pandas as pd
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+from django.conf import settings
 from django.db import models, transaction
 from django.db.models.signals import m2m_changed
 from django.dispatch import receiver
@@ -1584,6 +1585,14 @@ class CircularityTracker(CircularityScore):
 
 
 ## DPP publication
+def default_access_link_base() -> str:
+    """Base URL of published DPPs on this site: settings.SITE_URL and the path
+    of the full DPP view without its registration number"""
+    placeholder = UUID(int=0)
+    path = reverse("dpp:dpp_full", kwargs={"pk": placeholder}).removesuffix(f"{placeholder}/")
+    return settings.SITE_URL + path
+
+
 class Publisher(models.Model):
     # Internal (non-editable) fields
     production_line = models.OneToOneField(ProductionLine, on_delete=models.CASCADE, editable=False)
@@ -1600,7 +1609,7 @@ class Publisher(models.Model):
     version = models.CharField(max_length=10, default='1.0')
     language = models.CharField(max_length=20, default='EN', help_text="Language used in descriptions")
     # Data access & governance
-    access_link_base = models.URLField(max_length=200, blank=True, help_text="Base URL to DPP record.")
+    access_link_base = models.URLField(max_length=200, blank=True, default=default_access_link_base, help_text="Base URL to DPP record. The registration number is appended.")
     access_policy = models.URLField(max_length=200, blank=True, help_text="URL to data access terms and conditions.")
     access_log_enabled = models.BooleanField(default=True)
     verification_type = models.SmallIntegerField(choices={0: 'None', 1: 'Digital signature', 2: 'Third party', 3: 'Blockchain'}, default=0)
@@ -1856,7 +1865,7 @@ class Publisher(models.Model):
                     version=self.version,
                     language=self.language,
                     # Data access & governance
-                    access_link=self.access_link_base + reg_nr,
+                    access_link=(self.access_link_base or default_access_link_base()) + reg_nr,
                     access_policy=self.access_policy,
                     access_log_enabled=self.access_log_enabled,
                     verification_type=self.verification_type,
