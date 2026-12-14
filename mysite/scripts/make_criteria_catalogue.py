@@ -13,13 +13,15 @@ or null (not usable until someone annotates it).
 
 dpp fields, by kind ("field_type"):
 - automatically filled fields (keys, auto_now, editable=False, *_unit) are skipped;
-- boolean fields are "binary" (True = present);
+- boolean fields are "min" or "max" (True scores 1, False 0): "max" by default,
+  "min" where False is better (see DEFAULT_TYPES);
 - numeric fields default to null, because only a person can tell whether more
   is better (see DEFAULT_TYPES);
 - ManyToMany fields count the linked objects ("count"), type null by default;
 - all other fields (text, choices, links, dates, files, ...) are "binary" when
-  they are optional (null or blank), and skipped when required: a required
-  value is always present, so it cannot tell alternatives apart.
+  they are optional (null or blank), labelled "<label> available", and skipped
+  when required: a required value is always present, so it cannot tell
+  alternatives apart.
 
 Re-running the script keeps manual changes: entries are matched by "key", and
 their annotations (type, label, group, enabled, roles, unit, description) are
@@ -83,6 +85,11 @@ DEFAULT_TYPES = {
     "DppDetails.spare_parts_availability_duration": "max",
     "ProductProperties.weight": "min",
     "DppDetails.compliance_documents": "max",
+    # Booleans where False is better
+    "Process.is_outsourced": "min",
+    "SecondaryProduct.is_waste": "min",
+    "ProductExchange.is_proxy": "min",
+    "EnvExchange.is_proxy": "min",
 }
 NUMERIC_TYPES = (models.IntegerField, models.FloatField, models.DecimalField)
 # field_type of optional fields that are scored present (1) or absent (0)
@@ -111,7 +118,7 @@ def classify(field) -> tuple[str | None, str | None]:
     if isinstance(field, models.ManyToManyField):
         return "count", None
     if isinstance(field, models.BooleanField):
-        return "boolean", "binary"
+        return "boolean", "max"
     if isinstance(field, NUMERIC_TYPES) and not field.choices:
         return "number", None
     if not (field.null or field.blank):
@@ -154,11 +161,14 @@ def dpp_entries() -> dict[str, list[dict]]:
             path = f"{model.__name__}.{field.name}"
             label = str(field.verbose_name)  # capfirst keeps capitals such as "TARIC"
             label = f"Number of {label}" if kind == "count" else capfirst(label)
+            ctype = DEFAULT_TYPES.get(path, ctype)
+            if ctype == "binary":
+                label += " available"
             entries.append({
                 "key": f"dpp:{path}",
                 "label": label,  # The group names the model
                 "source": "dpp",
-                "type": DEFAULT_TYPES.get(path, ctype),
+                "type": ctype,
                 "unit": "",
                 "roles": BOTH,
                 "enabled": model.__name__ in ENABLED_MODELS,

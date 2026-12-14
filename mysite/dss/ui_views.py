@@ -21,7 +21,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
 from django.views.generic import CreateView, ListView, TemplateView
 
-from .catalogue import direction, entries_by_key, is_computable, load_catalogue, missing_cells
+from .catalogue import direction, entries_by_key, is_computable, is_yes_no, load_catalogue, missing_cells
 from .forms import (
     BaseConfigForm, MissingValuesForm, SamplingConfigForm, WeightsThresholdsForm, used_group_names,
 )
@@ -470,7 +470,7 @@ def matrix_rows(session) -> list[dict]:
     catalogue = entries_by_key(session.role, alternatives)
     rows = []
     for criterion in session.criteria.select_related("group").order_by("group__name", "name"):
-        binary = catalogue.get(criterion.key, {}).get("type") == "binary"
+        binary = is_yes_no(catalogue.get(criterion.key, {}))
         values = [alt.values.get(criterion.name) for alt in alternatives]
         mids = [_midpoint(v) for v in values]
         numbers = [m for m in mids if isinstance(m, (int, float))]

@@ -371,7 +371,7 @@
       "entries": [
         {
           "key": "dpp:Organization.address",
-          "label": "Address",
+          "label": "Address available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -387,7 +387,7 @@
         },
         {
           "key": "dpp:Organization.contact_email",
-          "label": "Contact email",
+          "label": "Contact email available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -403,7 +403,7 @@
         },
         {
           "key": "dpp:Organization.website",
-          "label": "Website",
+          "label": "Website available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -419,7 +419,7 @@
         },
         {
           "key": "dpp:Organization.legal_documents",
-          "label": "Legal documents",
+          "label": "Legal documents available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -440,7 +440,7 @@
       "entries": [
         {
           "key": "dpp:Company.vat_number",
-          "label": "VAT number",
+          "label": "VAT number available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -461,7 +461,7 @@
       "entries": [
         {
           "key": "dpp:ProductModel.brand",
-          "label": "Brand",
+          "label": "Brand available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -477,7 +477,7 @@
         },
         {
           "key": "dpp:ProductModel.description",
-          "label": "Description",
+          "label": "Description available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -493,7 +493,7 @@
         },
         {
           "key": "dpp:ProductModel.taric_code",
-          "label": "TARIC code",
+          "label": "TARIC code available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -509,7 +509,7 @@
         },
         {
           "key": "dpp:ProductModel.hs_code",
-          "label": "HS code",
+          "label": "HS code available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -620,7 +620,7 @@
       "entries": [
         {
           "key": "dpp:DppDetails.importer",
-          "label": "Importer",
+          "label": "Importer available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -636,7 +636,7 @@
         },
         {
           "key": "dpp:DppDetails.CPV_code",
-          "label": "CPV code",
+          "label": "CPV code available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -652,7 +652,7 @@
         },
         {
           "key": "dpp:DppDetails.GS1_GPC_code",
-          "label": "GS1 GPC code",
+          "label": "GS1 GPC code available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -723,7 +723,7 @@
           "key": "dpp:SecondaryProduct.is_waste",
           "label": "Is waste",
           "source": "dpp",
-          "type": "binary",
+          "type": "min",
           "unit": "",
           "roles": [
             "pd",
@@ -742,7 +742,7 @@
       "entries": [
         {
           "key": "dpp:Metadata.access_link",
-          "label": "Access link",
+          "label": "Access link available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -758,7 +758,7 @@
         },
         {
           "key": "dpp:Metadata.access_policy",
-          "label": "Access policy",
+          "label": "Access policy available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -776,7 +776,7 @@
           "key": "dpp:Metadata.access_log_enabled",
           "label": "Access log enabled",
           "source": "dpp",
-          "type": "binary",
+          "type": "max",
           "unit": "",
           "roles": [
             "pd",
@@ -811,7 +811,7 @@
         },
         {
           "key": "dpp:Activity.facility",
-          "label": "Facility",
+          "label": "Facility available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -827,7 +827,7 @@
         },
         {
           "key": "dpp:Activity.description",
-          "label": "Description",
+          "label": "Description available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -848,7 +848,7 @@
       "entries": [
         {
           "key": "dpp:Process.functional_flow",
-          "label": "Main output",
+          "label": "Main output available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -866,7 +866,7 @@
           "key": "dpp:Process.is_outsourced",
           "label": "Outsourced",
           "source": "dpp",
-          "type": "binary",
+          "type": "min",
           "unit": "",
           "roles": [
             "pd",
@@ -885,7 +885,7 @@
       "entries": [
         {
           "key": "dpp:BackgroundProcess.database",
-          "label": "Database",
+          "label": "Database available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -901,7 +901,7 @@
         },
         {
           "key": "dpp:BackgroundProcess.db_code",
-          "label": "Db code",
+          "label": "Db code available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -917,7 +917,7 @@
         },
         {
           "key": "dpp:BackgroundProcess.tags",
-          "label": "Tags",
+          "label": "Tags available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -933,7 +933,7 @@
         },
         {
           "key": "dpp:BackgroundProcess.type",
-          "label": "Type",
+          "label": "Type available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -972,7 +972,7 @@
           "key": "dpp:ProductExchange.is_proxy",
           "label": "This is an approximation of the actual product",
           "source": "dpp",
-          "type": "binary",
+          "type": "min",
           "unit": "",
           "roles": [
             "pd",
@@ -988,7 +988,7 @@
           "key": "dpp:ProductExchange.is_observed",
           "label": "Quantity is",
           "source": "dpp",
-          "type": "binary",
+          "type": "max",
           "unit": "",
           "roles": [
             "pd",
@@ -1002,7 +1002,7 @@
         },
         {
           "key": "dpp:ProductExchange.comment",
-          "label": "Comment",
+          "label": "Comment available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1082,7 +1082,7 @@
         },
         {
           "key": "dpp:ProductExchange.generated_from",
-          "label": "Generated from",
+          "label": "Generated from available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1121,7 +1121,7 @@
           "key": "dpp:EnvExchange.is_proxy",
           "label": "This is an approximation of the actual product",
           "source": "dpp",
-          "type": "binary",
+          "type": "min",
           "unit": "",
           "roles": [
             "pd",
@@ -1137,7 +1137,7 @@
           "key": "dpp:EnvExchange.is_observed",
           "label": "Quantity is",
           "source": "dpp",
-          "type": "binary",
+          "type": "max",
           "unit": "",
           "roles": [
             "pd",
@@ -1151,7 +1151,7 @@
         },
         {
           "key": "dpp:EnvExchange.comment",
-          "label": "Comment",
+          "label": "Comment available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1353,7 +1353,7 @@
         },
         {
           "key": "dpp:Material.chemical_formula",
-          "label": "Chemical formula",
+          "label": "Chemical formula available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1369,7 +1369,7 @@
         },
         {
           "key": "dpp:Material.criticality_level",
-          "label": "Criticality level",
+          "label": "Criticality level available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1385,7 +1385,7 @@
         },
         {
           "key": "dpp:Material.origin_country",
-          "label": "Country of origin",
+          "label": "Country of origin available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1406,7 +1406,7 @@
       "entries": [
         {
           "key": "dpp:HazardousMaterial.safety_instructions",
-          "label": "Safety instructions",
+          "label": "Safety instructions available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1490,7 +1490,7 @@
       "entries": [
         {
           "key": "dpp:MaintenanceEvent.affected_functionality",
-          "label": "Affected functionality",
+          "label": "Affected functionality available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1508,7 +1508,7 @@
           "key": "dpp:MaintenanceEvent.software_or_hardware",
           "label": "Software or hardware",
           "source": "dpp",
-          "type": "binary",
+          "type": "max",
           "unit": "",
           "roles": [
             "pd",
@@ -1522,7 +1522,7 @@
         },
         {
           "key": "dpp:MaintenanceEvent.root_cause",
-          "label": "Root cause",
+          "label": "Root cause available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1564,7 +1564,7 @@
       "entries": [
         {
           "key": "dpp:ImpactIndicator.description",
-          "label": "Description",
+          "label": "Description available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1582,7 +1582,7 @@
           "key": "dpp:ImpactIndicator.is_environmental",
           "label": "Type of impact",
           "source": "dpp",
-          "type": "binary",
+          "type": "max",
           "unit": "",
           "roles": [
             "pd",
@@ -1596,7 +1596,7 @@
         },
         {
           "key": "dpp:ImpactIndicator.indicator_set",
-          "label": "Indicator set",
+          "label": "Indicator set available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1619,7 +1619,7 @@
           "key": "dpp:SustainabilityEvaluation.is_environmental",
           "label": "Whether this is an environmental sustainability evaluation (LCA).",
           "source": "dpp",
-          "type": "binary",
+          "type": "max",
           "unit": "",
           "roles": [
             "pd",
@@ -1649,7 +1649,7 @@
         },
         {
           "key": "dpp:SustainabilityEvaluation.system_boundaries",
-          "label": "System boundaries",
+          "label": "System boundaries available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1665,7 +1665,7 @@
         },
         {
           "key": "dpp:SustainabilityEvaluation.geographical_scope",
-          "label": "Geographical scope",
+          "label": "Geographical scope available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1681,7 +1681,7 @@
         },
         {
           "key": "dpp:SustainabilityEvaluation.impact_assessment_method",
-          "label": "Impact assessment method",
+          "label": "Impact assessment method available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1697,7 +1697,7 @@
         },
         {
           "key": "dpp:SustainabilityEvaluation.software_used",
-          "label": "Software used",
+          "label": "Software used available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1713,7 +1713,7 @@
         },
         {
           "key": "dpp:SustainabilityEvaluation.allocation_method",
-          "label": "Allocation method",
+          "label": "Allocation method available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1729,7 +1729,7 @@
         },
         {
           "key": "dpp:SustainabilityEvaluation.assessed_by",
-          "label": "Assessed by",
+          "label": "Assessed by available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1867,7 +1867,7 @@
         },
         {
           "key": "dpp:CircularityScore.uncertainty",
-          "label": "Uncertainty",
+          "label": "Uncertainty available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1883,7 +1883,7 @@
         },
         {
           "key": "dpp:CircularityScore.comment",
-          "label": "Comment",
+          "label": "Comment available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1904,7 +1904,7 @@
       "entries": [
         {
           "key": "dpp:CircularityTracker.description",
-          "label": "Description",
+          "label": "Description available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1920,7 +1920,7 @@
         },
         {
           "key": "dpp:CircularityTracker.functionality",
-          "label": "Functionality",
+          "label": "Functionality available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1957,7 +1957,7 @@
         },
         {
           "key": "dpp:Publisher.registration_numbers",
-          "label": "Registration numbers",
+          "label": "Registration numbers available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1973,7 +1973,7 @@
         },
         {
           "key": "dpp:Publisher.access_link_base",
-          "label": "Access link base",
+          "label": "Access link base available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -1989,7 +1989,7 @@
         },
         {
           "key": "dpp:Publisher.access_policy",
-          "label": "Access policy",
+          "label": "Access policy available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -2007,7 +2007,7 @@
           "key": "dpp:Publisher.access_log_enabled",
           "label": "Access log enabled",
           "source": "dpp",
-          "type": "binary",
+          "type": "max",
           "unit": "",
           "roles": [
             "pd",
@@ -2026,7 +2026,7 @@
       "entries": [
         {
           "key": "dpp:Document.issuer",
-          "label": "Issuer",
+          "label": "Issuer available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -2042,7 +2042,7 @@
         },
         {
           "key": "dpp:Document.language",
-          "label": "Language",
+          "label": "Language available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -2058,7 +2058,7 @@
         },
         {
           "key": "dpp:Document.expiry_date",
-          "label": "Expiry date",
+          "label": "Expiry date available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -2095,7 +2095,7 @@
       "entries": [
         {
           "key": "dpp:ManufacturingProcess.mass_balance",
-          "label": "Mass balance",
+          "label": "Mass balance available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -2111,7 +2111,7 @@
         },
         {
           "key": "dpp:ManufacturingProcess.energy_balance",
-          "label": "Energy balance",
+          "label": "Energy balance available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -2132,7 +2132,7 @@
       "entries": [
         {
           "key": "dpp:ProductionLine.description",
-          "label": "Description",
+          "label": "Description available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -2148,7 +2148,7 @@
         },
         {
           "key": "dpp:ProductionLine.facility",
-          "label": "Facility",
+          "label": "Facility available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -2164,7 +2164,7 @@
         },
         {
           "key": "dpp:ProductionLine.mass_balance",
-          "label": "Mass balance",
+          "label": "Mass balance available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -2180,7 +2180,7 @@
         },
         {
           "key": "dpp:ProductionLine.energy_balance",
-          "label": "Energy balance",
+          "label": "Energy balance available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -2201,7 +2201,7 @@
       "entries": [
         {
           "key": "dpp:InspectionEvent.description",
-          "label": "Description",
+          "label": "Description available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -2238,7 +2238,7 @@
       "entries": [
         {
           "key": "dpp:IndicatorSet.end_date",
-          "label": "Phase-out date",
+          "label": "Phase-out date available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -2259,7 +2259,7 @@
       "entries": [
         {
           "key": "dpp:CircularityEvaluation.assessed_by",
-          "label": "Assessed by",
+          "label": "Assessed by available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -2275,7 +2275,7 @@
         },
         {
           "key": "dpp:CircularityEvaluation.report",
-          "label": "Report",
+          "label": "Report available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -2296,7 +2296,7 @@
       "entries": [
         {
           "key": "dpp:CircularityIndicator.description",
-          "label": "Description",
+          "label": "Description available",
           "source": "dpp",
           "type": "binary",
           "unit": "",
@@ -2314,7 +2314,7 @@
           "key": "dpp:CircularityIndicator.is_static",
           "label": "Is static",
           "source": "dpp",
-          "type": "binary",
+          "type": "max",
           "unit": "",
           "roles": [
             "pd",

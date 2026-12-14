@@ -42,6 +42,11 @@ def direction(entry: dict) -> str:
     return "max" if ctype == "binary" else str(ctype)
 
 
+def is_yes_no(entry: dict) -> bool:
+    """Whether an entry scores 1 or 0: presence (binary) or a boolean field."""
+    return entry.get("type") == "binary" or entry.get("field_type") == "boolean"
+
+
 def _dynamic_entries(alternatives) -> dict[str, list[dict]]:
     """Quality parameters (experiments) and productivity KPIs (setups)
     of the alternatives, each name once."""
@@ -130,8 +135,9 @@ def is_computable(entry: dict, role: str) -> bool:
     - KPIs: calculated (quality and productivity parameters come from the
       experiment or setup; when an alternative lacks one, see `missing_cells`).
     - LCA indicators: calculated for KAM; PD only runs climate change.
-    - dpp attributes: presence (binary) of attributes, and the number of
-      linked objects (count), of the objects the supply chain consists of.
+    - dpp attributes: presence (binary) of attributes, boolean attributes and
+      the number of linked objects (count), of the objects the supply chain
+      consists of.
       Numeric dpp values are entered by hand, because the generated supply
       chain does not hold them.
     """
@@ -141,7 +147,7 @@ def is_computable(entry: dict, role: str) -> bool:
     if source == "lca":
         return role == "kam" or entry["key"] == f"lca:{GWP_METHOD}"
     if source == "dpp":
-        countable = entry["type"] == "binary" or entry.get("field_type") == "count"
+        countable = is_yes_no(entry) or entry.get("field_type") == "count"
         return countable and entry.get("model") in RESOLVERS
     return False
 
@@ -162,8 +168,9 @@ def _present(value) -> bool:
 
 def resolve_dpp_value(entry: dict, line) -> float | None:
     """Value of a dpp attribute in the supply chain of `line`.
-    Binary entries give 1 (present) or 0 (absent), count entries the number of
-    linked objects; others the number or None."""
+    Binary entries give 1 (present) or 0 (absent), boolean entries 1 (True) or 0
+    (False or no object), count entries the number of linked objects; others the
+    number or None."""
     getter = RESOLVERS.get(entry.get("model"))
     try:
         obj = getter(line) if getter else None
@@ -174,6 +181,8 @@ def resolve_dpp_value(entry: dict, line) -> float | None:
         value = None
     if entry["type"] == "binary":
         return 1.0 if _present(value) else 0.0
+    if entry.get("field_type") == "boolean":
+        return 1.0 if value else 0.0
     return None if value is None else float(value)
 
 

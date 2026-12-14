@@ -1,6 +1,6 @@
 from django import forms
 from django.forms import inlineformset_factory
-from .catalogue import PRODUCTIVITY_PREFIX, entries_by_key, missing_cells
+from .catalogue import PRODUCTIVITY_PREFIX, entries_by_key, is_yes_no, missing_cells
 from .kpi_calc import qual_to_val
 from .models import McdaSession, DecisionMatrix
 
@@ -136,6 +136,7 @@ class MissingValuesForm(forms.Form):
     manual criteria, and quality or productivity parameters that some
     experiments or setups lack. Binary criteria get a yes/no choice."""
     BINARY_CHOICES = [("", "—"), ("1", "Present"), ("0", "Missing")]
+    BOOLEAN_CHOICES = [("", "—"), ("1", "Yes"), ("0", "No")]
 
     def __init__(self, session: McdaSession, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -147,9 +148,10 @@ class MissingValuesForm(forms.Form):
             name = f"value_{criterion.pk}_{alternative.pk}"
             initial = alternative.values.get(criterion.name)
             entry = catalogue.get(criterion.key, {})
-            if entry.get("type") == "binary":
+            if is_yes_no(entry):
+                choices = self.BINARY_CHOICES if entry.get("type") == "binary" else self.BOOLEAN_CHOICES
                 self.fields[name] = forms.ChoiceField(
-                    choices=self.BINARY_CHOICES, label=criterion.name,
+                    choices=choices, label=criterion.name,
                     initial="" if initial is None else str(int(initial)),
                 )
             elif criterion.key.startswith(PRODUCTIVITY_PREFIX):
@@ -162,7 +164,7 @@ class MissingValuesForm(forms.Form):
         self.rows = [
             {
                 "criterion": row["criterion"],
-                "binary": catalogue.get(row["criterion"].key, {}).get("type") == "binary",
+                "binary": is_yes_no(catalogue.get(row["criterion"].key, {})),
                 "cells": [
                     self[row["cells"][alt.pk]] if alt.pk in row["cells"] else None
                     for alt in self.alternatives

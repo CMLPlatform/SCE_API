@@ -32,7 +32,8 @@
           <label class="form-check-label d-flex flex-wrap gap-2 align-items-center" for="crit-{{ group.name|slugify }}-{{ forloop.counter }}">
             <span>{{ entry.label }}</span>
             {% if entry.unit %}<span class="text-secondary small">({{ entry.unit }})</span>{% endif %}
-            {% if entry.type == "min" %}<span class="badge rounded-pill text-bg-warning-subtle border text-dark" title="Lower is better">min</span>
+            {% if entry.field_type == "boolean" %}<span class="badge rounded-pill text-bg-info-subtle border text-dark" title="Yes scores 1, no scores 0">{% if entry.type == "min" %}no{% else %}yes{% endif %} is better</span>
+            {% elif entry.type == "min" %}<span class="badge rounded-pill text-bg-warning-subtle border text-dark" title="Lower is better">min</span>
             {% elif entry.type == "max" %}<span class="badge rounded-pill text-bg-success-subtle border text-dark" title="Higher is better">max</span>
             {% elif entry.type == "binary" %}<span class="badge rounded-pill text-bg-info-subtle border text-dark" title="Present (yes) is better">present?</span>
             {% else %}<span class="badge rounded-pill text-bg-primary-subtle border text-dark" title="Closest to the target is best">target {{ entry.type }}</span>{% endif %}

@@ -73,6 +73,17 @@ class CatalogueScriptTests(TestCase):
         entry = self.entries["dpp:ProductionLine.facility"]  # null=True
         self.assertEqual((entry["field_type"], entry["type"]), ("link", "binary"))
 
+    def test_optional_text_label_says_available(self):
+        entry = self.entries["dpp:ProductionLine.facility"]
+        self.assertTrue(entry["label"].endswith(" available"))
+
+    def test_boolean_is_min_or_max(self):
+        self.assertEqual(self.entries["dpp:Process.is_outsourced"]["type"], "min")
+        self.assertEqual(self.entries["dpp:Metadata.access_log_enabled"]["type"], "max")
+        entry = self.entries["dpp:SecondaryProduct.is_waste"]
+        self.assertEqual((entry["field_type"], entry["type"]), ("boolean", "min"))
+        self.assertFalse(entry["label"].endswith(" available"))
+
     def test_required_fields_are_skipped(self):
         self.assertNotIn("dpp:Facility.operator", self.entries)  # required FK
         self.assertNotIn("dpp:Publisher.gtin", self.entries)  # required text
@@ -118,6 +129,14 @@ class DppValueTests(TestCase):
         self.assertEqual(resolve_dpp_value(entry, self.line), 1.0)
         self.line.facility = None
         self.assertEqual(resolve_dpp_value(entry, self.line), 0.0)
+
+    def test_boolean_scores_true_as_one(self):
+        entry = {"source": "dpp", "key": "dpp:Process.is_outsourced", "model": "Process",
+                 "field": "is_outsourced", "type": "max", "field_type": "boolean"}
+        self.assertTrue(is_computable(entry, "kam"))
+        self.assertEqual(resolve_dpp_value(entry, self.line), 0.0)  # welding is in-house
+        no_object = {**entry, "model": "DppDetails", "field": "x"}  # chain has no DppDetails
+        self.assertEqual(resolve_dpp_value(no_object, self.line), 0.0)
 
     def test_count_without_object_is_zero(self):
         # The generated chain has no DppDetails
@@ -379,8 +398,8 @@ class KamFlowTests(TestCase):
         self.assertEqual(session.status, "calculated", session.error_message)
         alt = session.alternatives.get(setup=setup)
         self.assertEqual(alt.values["efficiency"], 0)  # "low" overrides the station's "high"
-        self.assertEqual(alt.values["Brand"], 0.0)  # Binary: absent
-        self.assertEqual(alt.values["Main output"], 1.0)  # Link: present
+        self.assertEqual(alt.values["Brand available"], 0.0)  # Binary: absent
+        self.assertEqual(alt.values["Main output available"], 1.0)  # Link: present
         self.assertEqual(alt.values["Number of compliance documents"], 0.0)
         line = alt.production_line
         self.assertTrue(line.name.startswith("DSS "))
@@ -592,4 +611,4 @@ class PresentationTests(TestCase):
     def test_dpp_labels_keep_capitals_and_have_no_model(self):
         from scripts.make_criteria_catalogue import dpp_entries
         entries = {e["key"]: e for group in dpp_entries().values() for e in group}
-        self.assertEqual(entries["dpp:ProductModel.taric_code"]["label"], "TARIC code")
+        self.assertEqual(entries["dpp:ProductModel.taric_code"]["label"], "TARIC code available")

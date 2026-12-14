@@ -43,7 +43,7 @@
               <!--{% if row.criterion.source == "manual" %}<span class="badge rounded-pill text-bg-light border ms-1">entered</span>{% endif %}-->
             </th>
             <td class="text-center small text-secondary">
-              {% if row.binary %}✓{% elif row.criterion.direction == "min" %}lower{% elif row.criterion.direction == "max" %}higher{% else %}≈ {{ row.criterion.direction }}{% endif %}
+              {% if row.binary %}{% if row.criterion.direction == "min" %}✗{% else %}✓{% endif %}{% elif row.criterion.direction == "min" %}lower{% elif row.criterion.direction == "max" %}higher{% else %}≈ {{ row.criterion.direction }}{% endif %}
             </td>
             {% for cell in row.cells %}
             <td class="num{% if cell.best %} fw-semibold{% endif %}"{% if cell.hue is not None %} style="background-color: hsl({{ cell.hue }}, 65%, 88%)"{% endif %}{% if cell.uncertain %} title="Uncertain: {{ cell.text }}"{% endif %}>
