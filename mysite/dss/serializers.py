@@ -276,7 +276,10 @@ class WeldingSetupSerializer(serializers.ModelSerializer):
 
     def validate(self, data):
         validate_setup_power(data["experiment"], data["station"])
-        validate_cycle_time(data["experiment"], data["cycle_time"])
+        try:
+            validate_cycle_time(data["experiment"], data["cycle_time"])
+        except DjangoValidationError as e:  # cycle_time -> cycleTime
+            raise ValidationError({"cycleTime": e.messages}) from e
         return data
 
 class WeldingSetupComparisonSerializer(serializers.ListSerializer):

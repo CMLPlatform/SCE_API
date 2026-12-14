@@ -129,8 +129,8 @@ class ExampleRequestTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertGreater(response.json()["Process carbon footprint"], 0)
         response = self.post("/dss/experiments/", "pd_experiments.json")
-        self.assertEqual(response.status_code, 302, response.content)
-        self.assertIn("/step/1/", response["Location"])
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertIn("session_id", response.json())
 
     def test_key_account_manager_examples(self):
         for experiment in json.loads((EXAMPLES / "kam_experiments.json").read_text()):
@@ -158,10 +158,10 @@ class ExampleRequestTests(TestCase):
     def test_dss_sessions_from_examples(self):
         """seed_demo starts one decision-support session per role from the examples."""
         from dpp.management.commands.seed_demo import create_dss_sessions
-        links = create_dss_sessions()
-        self.assertEqual(set(links), {"process developer", "key account manager"})
-        for link in links.values():
-            self.assertIn("/step/1/", link)
+        session_ids = create_dss_sessions()
+        self.assertEqual(set(session_ids), {"process developer", "key account manager"})
+        for session_id in session_ids.values():
+            self.assertTrue(McdaSession.objects.filter(token=session_id).exists())
         self.assertEqual(McdaSession.objects.count(), 2)
 
 

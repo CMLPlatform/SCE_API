@@ -2,7 +2,7 @@ from django import forms
 from django.forms import inlineformset_factory
 from .catalogue import PRODUCTIVITY_PREFIX, entries_by_key, missing_cells
 from .kpi_calc import qual_to_val
-from .models import McdaSession, Criterion, CritGroup, DecisionMatrix
+from .models import McdaSession, DecisionMatrix
 
 
 # ------------------------------------------------------------------
@@ -180,93 +180,6 @@ class MissingValuesForm(forms.Form):
             if isinstance(value, str):  # binary choice
                 value = float(value)
             alternatives[int(alternative_pk)].values[criterion.name] = value
-        DecisionMatrix.objects.bulk_update(alternatives.values(), ["values"])
-
-# ------------------------------------------------------------------
-# Form 0: criteria selection (always shown)
-# ------------------------------------------------------------------
-
-class KpiSelectionForm(forms.Form):
-    def __init__(self, session: McdaSession, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.session = session
-
-        self.groups = (
-            CritGroup.objects.filter(session=session).prefetch_related("criteria")
-        )
-
-        for group in self.groups:
-            criteria = group.criteria.all()
-            field_name = f"group_{group.pk}"
-
-            # Group checkbox
-            self.fields[field_name] = forms.BooleanField(
-                required=False,
-                initial=all(c.used for c in criteria),
-                label=group.name,
-            )
-            group.field = self[field_name]
-
-            # Criterion checkboxes
-            for criterion in criteria:
-                field_name = f"criterion_{criterion.pk}"
-                self.fields[field_name] = (
-                    forms.BooleanField(
-                        required=False,
-                        initial=criterion.used,
-                        label=criterion.name,
-                    )
-                )
-                criterion.field = self[field_name]
-
-        # Find KPI values that are missing in the input
-        self.alternatives = session.alternatives.all()
-        self.value_rows = []
-
-        for criterion in session.criteria:
-            row = {"criterion": criterion, "cells": []}
-            has_missing = False
-
-            for alternative in self.alternatives:
-                if criterion.name in alternative.values:
-                    row["cells"].append(None)
-                else:
-                    has_missing = True
-                    field_name = (f"value_{criterion.pk}_{alternative.pk}")
-                    self.fields[field_name] = forms.FloatField()
-                    row["cells"].append(self[field_name])
-
-            if has_missing:
-                self.value_rows.append(row)
-
-    def save(self, *args):
-        criteria = []
-
-        for name, value in self.cleaned_data.items():
-            if name.startswith("criterion_"):
-                pk = int(name.split("_")[1])
-                criteria.append((pk, value))
-
-        criterion_map = Criterion.objects.in_bulk(pk for pk, _ in criteria)
-        for pk, used in criteria:
-            criterion = criterion_map[pk]
-            criterion.used = used
-
-        Criterion.objects.bulk_update(criterion_map.values(), ["used"])
-
-        # Add newly provided KPI values to DecisionMatrix.values
-        alternatives = {alt.pk: alt for alt in self.session.alternatives.all()}
-
-        for name, value in self.cleaned_data.items():
-            if not name.startswith("value_"):
-                continue
-
-            _, criterion_id, alternative_id = name.split("_")
-            alternative = alternatives[int(alternative_id)]
-            criterion = Criterion.objects.get(pk=int(criterion_id))
-            alternative.values[criterion.name] = value
-
-        # Save the changes made to all alternative.values
         DecisionMatrix.objects.bulk_update(alternatives.values(), ["values"])
 
 # ------------------------------------------------------------------

@@ -23,7 +23,8 @@ urlpatterns = [
     path("<uuid:token>/calculate/", v.CalculateView.as_view(), name="calculate"),
     path("<uuid:token>/status/", v.CalculationStatusView.as_view(), name="status"),
     path("<uuid:token>/matrix/", v.PerformanceMatrixView.as_view(), name="matrix"),
-    # Steps 5-6 use the MCDA wizard and results views (dss/urls.py)
+    path("<uuid:token>/preferences/<int:part>/", v.PreferencesView.as_view(), name="preferences"),
+    # Step 6 uses the results view (dss/urls.py)
     path("<uuid:token>/recommend/<int:pk>/", v.RecommendView.as_view(), name="recommend"),
     # KAM 7
     path("<uuid:token>/dpp/<int:pk>/", v.DppMetadataView.as_view(), name="dpp"),

@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 {% load dss_tags static %}
-{% block title %}Step 3: Weights and thresholds{% endblock %}
+{% block title %}Step 5.2: Weights and thresholds{% endblock %}
 
 
 {% block content %}
 <div style="max-width: 880px">
   {% if weight_range %}
-  {% include "partials/wizard_header.html" with step=3 progress=75 title="Weights and thresholds" hint="Give each weight as a range, e.g. 0.2, 0.8. All values must be positive." %}
+  {% include "partials/mcda_header.html" with part=2 title="Weights and thresholds" hint="Give each weight as a range, e.g. 0.2, 0.8. All values must be positive." %}
   {% else %}
-  {% include "partials/wizard_header.html" with step=3 progress=75 title="Weights and thresholds" hint="Give each weight as a single value, e.g. 0.5. All values must be positive." %}
+  {% include "partials/mcda_header.html" with part=2 title="Weights and thresholds" hint="Give each weight as a single value, e.g. 0.5. All values must be positive." %}
   {% endif %}
   {% include "partials/session_chips.html" %}
 
@@ -172,7 +172,6 @@
     {% endif %}
     {% endif %}
 
-    {% url 'wizard' token=session.token step=2 as back_url %}
     {% include "partials/wizard_nav.html" with back_url=back_url %}
   </form>
 </div>

@@ -4,7 +4,7 @@ from .views import (
     ExperimentKpiView, WeldingSetupKpiView, SupplyChainCreateView,
     ExperimentCreateView, WeldStationCreateView,
     ExperimentComparisonInitView, KamComparisonInitView,
-    McdaCalculationView, McdaWizardView, McdaResultsView, plot_view
+    McdaCalculationView, McdaResultsView, plot_view
 )
 
 urlpatterns = [
@@ -17,7 +17,6 @@ urlpatterns = [
     path("experiments/", ExperimentComparisonInitView.as_view(), name="pd-init"),
     path("welding-stations/", KamComparisonInitView.as_view(), name="kam-init"),
     path("calculate/", McdaCalculationView.as_view(), name="mcda"),
-    path("<uuid:token>/step/<int:step>/", McdaWizardView.as_view(), name="wizard"),
     path("results/<uuid:token>/", McdaResultsView.as_view(), name="results"),
     path("mcda/<uuid:token>/plot/<str:plot_name>/", plot_view, name="mcda-plot"),
 ]

@@ -218,21 +218,21 @@ class PdFlowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.context["rows"]), 4)
 
-        # MCDA preferences (wizard steps 2 and 3) and results
-        wizard = lambda step: reverse("wizard", kwargs={"token": session.token, "step": step})
-        self.assertRedirects(self.client.get(wizard(1)),
-                             reverse("dss_ui:criteria", kwargs={"token": session.token}))
-        response = self.client.post(wizard(2), {"scenario": "deterministic", "method": "simple",
+        # MCDA preferences (step 5.1-5.3) and results
+        part = lambda n: reverse("dss_ui:preferences", kwargs={"token": session.token, "part": n})
+        response = self.client.get(part(1))
+        self.assertContains(response, "Step 5.1")
+        response = self.client.post(part(1), {"scenario": "deterministic", "method": "simple",
                                                 "weight_mode": "flat", "veto_type": "no"})
-        self.assertRedirects(response, wizard(3))
-        response = self.client.get(wizard(3))
+        self.assertRedirects(response, part(2))
+        response = self.client.get(part(2))
         self.assertContains(response, "importance-section")
         self.assertContains(response, "imp-block")
         weights = {f"local_weight_{c.name}": "0.25" for c in session.criteria}
-        response = self.client.post(wizard(3), weights)
+        response = self.client.post(part(2), weights)
         # A value is a range: sampling settings are needed
-        self.assertRedirects(response, wizard(4))
-        response = self.client.post(wizard(4), {"n_samples": 200})
+        self.assertRedirects(response, part(3))
+        response = self.client.post(part(3), {"n_samples": 200})
         self.assertRedirects(response, reverse("results", kwargs={"token": session.token}))
         session.refresh_from_db()
         self.assertEqual(session.status, "complete")
@@ -250,12 +250,12 @@ class PdFlowTests(TestCase):
         self.client.force_login(make_user("someone-else"))
         response = self.client.get(reverse("dss_ui:criteria", kwargs={"token": session.token}))
         self.assertEqual(response.status_code, 404)
-        response = self.client.get(reverse("wizard", kwargs={"token": session.token, "step": 2}))
+        response = self.client.get(reverse("dss_ui:preferences", kwargs={"token": session.token, "part": 1}))
         self.assertEqual(response.status_code, 404)
 
-    def test_wizard_waits_for_calculation(self):
+    def test_preferences_wait_for_calculation(self):
         session = self.start()
-        response = self.client.get(reverse("wizard", kwargs={"token": session.token, "step": 2}))
+        response = self.client.get(reverse("dss_ui:preferences", kwargs={"token": session.token, "part": 1}))
         self.assertRedirects(response, reverse("dss_ui:calculate", kwargs={"token": session.token}))
 
     @override_settings(DSS_RUN_LCA=True)

@@ -15,6 +15,7 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.urls import reverse
 
 from dpp.models import (
     BackgroundProcess, Company, Component, Composition, DppDetails, Emission, EnvExchange, Facility,
@@ -95,8 +96,9 @@ class Command(BaseCommand):
             self.stdout.write(f"Log in as '{DEMO_USER}' with password: {password}")
 
         if not opts["no_dss"]:
-            for label, links in create_dss_sessions().items():
-                self.stdout.write(f"Decision support example ({label}): {links}")
+            for label, session_id in create_dss_sessions().items():
+                self.stdout.write(f"Decision support example ({label}): session {session_id}")
+            self.stdout.write(f"Start decision support in the UI at {reverse('dss_ui:welcome')}")
 
 
 def load_demo_data(user) -> ProductionLine:
@@ -267,9 +269,8 @@ def remove_demo_data():
 
 def create_dss_sessions() -> dict:
     """Start decision-support sessions from the example platform requests,
-    as the comparison views do. Returns links to the first wizard step.
+    as the comparison views do. Returns the session IDs, as these views do.
     The key account manager's experiments and stations are not stored."""
-    from django.urls import reverse
     from dss.models import Experiment, WeldingSetup, WeldStation
     from dss.serializers import ExperimentComparisonSerializer, WeldStationSerializer
     from dss.views import calculate_kpis, pd_kpi_input
@@ -302,8 +303,7 @@ def create_dss_sessions() -> dict:
         setup.clean()  # station power must exceed laser power
         kam_data.append(setup.as_kpi_input())
 
-    links = {}
+    session_ids = {}
     for label, data, role in [("process developer", pd_data, "pd"), ("key account manager", kam_data, "kam")]:
-        session = calculate_kpis(data, role=role)
-        links[label] = reverse("wizard", kwargs={"token": session.token, "step": 1})
-    return links
+        session_ids[label] = str(calculate_kpis(data, role=role).token)
+    return session_ids

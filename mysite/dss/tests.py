@@ -649,6 +649,19 @@ class TestWeldingSetupEndpoints(APITestCase):
         self.assertEqual(names, {"Welding station #402", "Welding station #403"})
         self.assertEqual(WeldingSetup.objects.count(), 0)  # not stored
 
+    def test_pd_comparison_returns_session_id(self):
+        import json
+        from django.conf import settings
+        examples = settings.BASE_DIR / "dss" / "examples" / "pd_experiments.json"
+        payload = json.loads(examples.read_text(encoding="utf-8"))
+
+        response = self.client.post(reverse("pd-init"), payload, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        session = McdaSession.objects.get(token=response.data["session_id"])
+        self.assertEqual(session.role, "pd")
+        self.assertEqual(session.alternatives.count(), len(payload))
+
     def test_kam_comparison_rejects_underpowered_station(self):
         pairs = [setup_payload(create_experiment(), create_station(maxPowerkW=1))]
         response = self.client.post(reverse("kam-init"), pairs, format="json")
@@ -1366,14 +1379,12 @@ class SessionTokenTests(APITestCase):
     def test_links_use_token(self):
         from .models import McdaSession
         session = McdaSession.objects.create()
-        url = reverse("wizard", kwargs={"token": session.token, "step": 1})
+        url = reverse("results", kwargs={"token": session.token})
         self.assertIn(str(session.token), url)
         self.assertNotIn(f"/dss/{session.pk}/", url)
 
     def test_unknown_token_is_not_found(self):
         import uuid
-        url = reverse("wizard", kwargs={"token": uuid.uuid4(), "step": 1})
-        self.assertEqual(self.client.get(url).status_code, 404)
         response = self.client.get(f"/dss/results/{uuid.uuid4()}/")
         self.assertEqual(response.status_code, 404)
 

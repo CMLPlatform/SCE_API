@@ -60,7 +60,7 @@
 
   <div class="d-flex justify-content-between align-items-center mt-4 pt-3 border-top">
     <a class="btn btn-outline-secondary" href="{% url 'dss_ui:values' token=session.token %}"><i class="bi bi-arrow-left" aria-hidden="true"></i>Back</a>
-    <a class="btn btn-primary" href="{% url 'wizard' token=session.token step=2 %}">Set preferences<i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+    <a class="btn btn-primary" href="{% url 'dss_ui:preferences' token=session.token part=1 %}">Set preferences<i class="bi bi-arrow-right" aria-hidden="true"></i></a>
   </div>
 </div>
 {% endblock %}

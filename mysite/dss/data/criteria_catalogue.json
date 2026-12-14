@@ -129,30 +129,6 @@
           ],
           "enabled": true,
           "description": ""
-        },
-        {
-          "key": "kpi:Process automation level",
-          "label": "Process automation level",
-          "source": "kpi",
-          "type": "max",
-          "unit": "",
-          "roles": [
-            "kam"
-          ],
-          "enabled": true,
-          "description": "High/medium/low"
-        },
-        {
-          "key": "kpi:Operator specialisation level",
-          "label": "Operator specialisation level",
-          "source": "kpi",
-          "type": "min",
-          "unit": "",
-          "roles": [
-            "kam"
-          ],
-          "enabled": true,
-          "description": "High/medium/low"
         }
       ]
     },

@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block title %}Step 2: Analysis setup{% endblock %}
+{% block title %}Step 5.1: Analysis setup{% endblock %}
 
 {% block content %}
 <div style="max-width: 880px">
-  {% include "partials/wizard_header.html" with step=2 progress=50 title="Analysis setup" hint="These four choices decide which settings you get in the next step." %}
+  {% include "partials/mcda_header.html" with part=1 title="Analysis setup" hint="These four choices decide which settings you get in the next step." %}
 
   <form method="post" novalidate>
     {% csrf_token %}
@@ -14,7 +14,6 @@
     {% include "partials/radio_group.html" with field=form.method label="Preference model" options=method_options %}
     {% include "partials/radio_group.html" with field=form.veto_type label="Veto type" options=veto_type_options %}
 
-    {% if not back_url %}{% url 'wizard' token=session.token step=1 as back_url %}{% endif %}
     {% include "partials/wizard_nav.html" with back_url=back_url %}
   </form>
 </div>

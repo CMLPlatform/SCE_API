@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% load dss_tags %}
-{% block title %}Step 4: Sampling and ranking{% endblock %}
+{% block title %}Step 5.3: Sampling and ranking{% endblock %}
 
 {% block content %}
 <div style="max-width: 880px">
-  {% include "partials/wizard_header.html" with step=4 progress=100 title="Sampling and ranking" hint="Set how many weight samples to draw, and rank the KPIs by importance." %}
+  {% include "partials/mcda_header.html" with part=3 title="Sampling and ranking" hint="Set how many weight samples to draw, and rank the KPIs by importance." %}
   {% include "partials/session_chips.html" with short=True %}
 
   <form method="post" novalidate>
@@ -102,7 +102,6 @@
       {% endif %}
     {% endif %}
 
-    {% url 'wizard' token=session.token step=3 as back_url %}
     {% include "partials/wizard_nav.html" with back_url=back_url submit_label="Run analysis" submit_icon="bi-play-fill" %}
   </form>
 </div>

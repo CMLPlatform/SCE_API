@@ -2,7 +2,7 @@
 managers (KAM). The API views in views.py stay available.
 
 PD:  welcome → 1 experiments → 2 criteria → 3 missing values → 4 calculation
-     and performance matrix → 5 MCDA preferences (McdaWizardView) → 6 results.
+     and performance matrix → 5 MCDA preferences (PreferencesView) → 6 results.
 KAM: welcome → 1a stations → 1 setups → 2-6 as PD → 7 DPP metadata.
 
 All state lives on McdaSession (found by its token); each UI session belongs
@@ -11,6 +11,7 @@ to the user who made it. The current role is kept in the browser session.
 from collections import defaultdict
 
 from django.contrib import messages
+from django.core.cache import cache
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
 from django.http import Http404, JsonResponse
@@ -21,11 +22,16 @@ from django.views import View
 from django.views.generic import CreateView, ListView, TemplateView
 
 from .catalogue import direction, entries_by_key, is_computable, load_catalogue, missing_cells
-from .forms import MissingValuesForm
+from .forms import (
+    BaseConfigForm, MissingValuesForm, SamplingConfigForm, WeightsThresholdsForm, used_group_names,
+)
+from .kpi_calc import PLOT_TIMEOUT, _build_sections
+from .mcda import mcda
 from .models import (
-    CritGroup, Criterion, DecisionMatrix, DppDefaults, Experiment, McdaSession,
+    CritGroup, Criterion, DecisionMatrix, DppDefaults, Experiment, McdaSession, Results,
     WeldingSetup, WeldStation,
 )
+from .plot import fig_to_bytes
 from .tasks import is_stalled, start_calculation
 from .ui_forms import (
     DetailsForm, PropertiesForm, PublisherForm, SetupFormSet, StationCreateForm, StationForm,
@@ -68,7 +74,7 @@ def steps(session: McdaSession | None, role: str, current: str) -> list[dict]:
         ("criteria", "2. Criteria", url("criteria", token=token) if token else None),
         ("values", "3. Missing values", url("values", token=token) if has_criteria else None),
         ("matrix", "4. Performance", url("matrix", token=token) if calculated else None),
-        ("mcda", "5. Preferences", reverse("wizard", kwargs={"token": token, "step": 2}) if calculated else None),
+        ("mcda", "5. Preferences", url("preferences", token=token, part=1) if calculated else None),
         ("results", "6. Results",
          reverse("results", kwargs={"token": token}) if session is not None and hasattr(session, "results") else None),
     ]
@@ -512,6 +518,178 @@ class PerformanceMatrixView(UiContextMixin, View):
             rows=matrix_rows(session), warnings=session.progress.get("warnings", []),
         )
         return render(request, self.template_name, context)
+
+
+# -----------------------------------
+# Step 5: MCDA preferences
+# -----------------------------------
+
+def setup_context() -> dict:
+    """Options of part 5.1, each {value, label, hint}.
+    Hints help users who aren't MCDA experts."""
+    return {
+        "scenario_options": [
+            {"value": "deterministic", "label": "Deterministic",
+             "hint": "Criteria have a fixed importance (weight)."},
+            {"value": "random",  "label": "Random",
+            "hint": "Uncertain importance, without bounds or constraints."},
+            {"value": "bounded", "label": "Bounded",
+            "hint": "The importance of each criterion is within a range."},
+            {"value": "ordered", "label": "Ordered",
+            "hint": "The criteria can be ordered by level of importance."},
+            {"value": "bounded_ordered", "label": "Bounded ordered",
+            "hint": "Both lower and upper bounds, and an importance order apply."},
+        ],
+        "method_options": [
+            {"value": "simple", "label": "Simple",
+             "hint": "Define the importance of criteria."},
+            {"value": "promethee_like", "label": "Intermediate",
+             "hint": "Also define indifference thresholds."},
+            {"value": "promethee", "label": "Advanced",
+             "hint": "Also define indifference and preference thresholds."},
+        ],
+        "weight_mode_options": [
+            {"value": "equal", "label": "Equal",
+             "hint": "All criteria have the same weight."},
+            {"value": "flat", "label": "Flat",
+             "hint": "One weight per criterion."},
+            {"value": "group", "label": "Group",
+             "hint": "Criteria are grouped; weights are equal within a group."},
+            {"value": "hierarchical", "label": "Hierarchical",
+             "hint": "Group weights × local criterion weights."},
+        ],
+        "veto_type_options": [
+            {"value": "no",   "label": "None",  "hint": "No veto applied"},
+            {"value": "hard", "label": "Hard",  "hint": "Disqualify alternatives"},
+            {"value": "soft", "label": "Soft",  "hint": "Penalise alternatives"},
+        ],
+    }
+
+
+def weights_context(session) -> dict:
+    """Context of part 5.2: depends on the choices of part 5.1."""
+    directions = {crit.name: crit.direction for crit in session.criteria}
+    group_names = used_group_names(session)
+    criteria_by_group = {
+        group: list(session.criteria.filter(group__name=group).values_list("name", flat=True))
+        for group in group_names
+    }
+    threshold_hint = (
+        "PROMETHEE requires an indifference and preference threshold per criterion "
+        "(leave empty or enter a range: q, p)."
+        if session.method == "promethee"
+        else "Enter the threshold value for each criterion. (Optional)"
+    )
+    return {
+        "criteria": directions,
+        "groups": group_names,
+        "criteria_by_group": criteria_by_group,
+        "threshold_hint": threshold_hint,
+        "weight_range": session.scenario.startswith("bounded"),
+    }
+
+
+def sampling_context(session) -> dict:
+    """Context of part 5.3: the used criteria and groups, and for
+    hierarchical weights the criteria in each group."""
+    criteria = session.criteria
+    groups = {crit.group for crit in criteria}
+    if session.weight_mode == "hierarchical":
+        criteria_by_group = {
+            group.name: [c.name for c in group.criteria.filter(used=True)]
+            for group in groups
+        }
+    else:
+        criteria_by_group = {}
+    return {
+        "groups": list(groups),
+        "criteria": list(criteria),
+        "criteria_by_group": criteria_by_group,
+    }
+
+
+def run_mcda(session) -> None:
+    """Run the MCDA of `session`, cache its plots and store its Results.
+    Raises RuntimeError if the MCDA fails."""
+    results, plots, title = mcda(session.build_config())
+    for name, fig in plots.items():
+        cache.set(f"mcda_plot_{session.token}_{name}", fig_to_bytes(fig), timeout=PLOT_TIMEOUT)
+    Results.objects.update_or_create(
+        session=session,
+        defaults={
+            "title": title.replace("_", " ").title().replace("maa", "MAA"),
+            "plots": list(plots.keys()),
+            "sections": _build_sections(results),
+        },
+    )
+    session.status = McdaSession.Status.COMPLETE
+    session.save(update_fields=["status"])
+
+
+class PreferencesView(UiContextMixin, View):
+    """Step 5: MCDA preferences in 3 parts: 5.1 analysis setup,
+    5.2 weights & thresholds, 5.3 sampling & ranking (for uncertain scenarios).
+    After the last part, runs the MCDA and shows the results.
+    """
+    step_key = "mcda"
+    PARTS = {
+        1: (BaseConfigForm, "dss/mcda_setup.html"),
+        2: (WeightsThresholdsForm, "dss/mcda_weights.html"),
+        3: (SamplingConfigForm, "dss/mcda_sampling.html"),
+    }
+
+    @staticmethod
+    def _next_part(part: int, session) -> int | None:
+        if part == 1:
+            return 2
+        if part == 2 and (session.scenario != "deterministic" or session.has_uncertain_values()):
+            return 3  # Sampling is needed for uncertain weights or uncertain values
+        return None
+
+    def get_form(self, part: int, session, data=None):
+        form_class = self.PARTS[part][0]
+        return form_class(data) if part == 1 else form_class(session, data)
+
+    def render_part(self, request, part: int, session, form):
+        part_context = {1: setup_context, 2: weights_context, 3: sampling_context}[part]
+        extra = part_context() if part == 1 else part_context(session)
+        back_url = (reverse("dss_ui:matrix", kwargs={"token": session.token}) if part == 1
+                    else reverse("dss_ui:preferences", kwargs={"token": session.token, "part": part - 1}))
+        context = self.ui_context(session, form=form, part=part, back_url=back_url, **extra)
+        return render(request, self.PARTS[part][1], context)
+
+    def _check(self, request, token, part: int):
+        """The session, or a response to return instead."""
+        if part not in self.PARTS:
+            raise Http404("No such step.")
+        session = get_user_session(request, token)
+        if session.status not in DONE:
+            return session, redirect("dss_ui:calculate", token=session.token)
+        return session, None
+
+    def get(self, request, token, part: int):
+        session, response = self._check(request, token, part)
+        if response:
+            return response
+        return self.render_part(request, part, session, self.get_form(part, session))
+
+    def post(self, request, token, part: int):
+        session, response = self._check(request, token, part)
+        if response:
+            return response
+        form = self.get_form(part, session, data=request.POST)
+        if not form.is_valid():
+            return self.render_part(request, part, session, form)
+        form.save(session)
+
+        next_part = self._next_part(part, session)
+        if next_part:
+            return redirect("dss_ui:preferences", token=session.token, part=next_part)
+        try:
+            run_mcda(session)
+        except RuntimeError as e:
+            return render(request, "dss/error.html", {"error": e})
+        return redirect("results", token=session.token)
 
 
 # -----------------------------------
