@@ -76,33 +76,7 @@
 
   {# ── Transport ── #}
   <div class="tab-pane fade" id="transport" role="tabpanel" tabindex="0">
-    {% if transport_list %}
-    <div class="toolbar">
-      <p class="text-secondary mb-0">Transport of the inputs and outputs of this production line.</p>
-      <a class="btn btn-outline-secondary" href="{% url 'dpp:transport_subset' object.pk %}"><i class="bi bi-table" aria-hidden="true"></i>Full transport table</a>
-    </div>
-    <div class="table-card">
-      <div class="table-responsive">
-        <table class="table table-sce table-hover">
-          <thead><tr><th scope="col">Product</th><th scope="col">Transport</th><th scope="col">Action</th></tr></thead>
-          <tbody>
-            {% for transport in transport_list %}
-            <tr>
-              <td>{{ transport.product }}</td>
-              <td>{{ transport }}</td>
-              <td class="row-actions"><a href="{% url 'dpp:transport_update' transport.pk %}">Edit</a></td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    </div>
-    {% else %}
-    <div class="card"><div class="card-body">
-      <p>No transport operations yet. Create them once all processes and their inputs are in place.</p>
-      <a class="btn btn-primary" href="{% url 'dpp:transport_subset' object.pk %}"><i class="bi bi-plus-circle" aria-hidden="true"></i>Add transport operations</a>
-    </div></div>
-    {% endif %}
+    {% include "dpp/partials/transport_table.html" with production_line=object %}
   </div>
 
   {# ── Publishing ── #}

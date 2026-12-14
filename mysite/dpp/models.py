@@ -377,12 +377,12 @@ class Flow(models.Model):
             Concentration.objects.update_or_create(
                 product=self, material=material, fraction=frac
             )
-        packaging = Material.objects.update_or_create(name='Total packaging material')[0]
-        if hasattr(self, 'properties'):
+        if hasattr(self, 'properties') and (frac := self.properties.packaging_ratio):
+            packaging, _ = Material.objects.update_or_create(
+                name='Total packaging material'
+            )
             Concentration.objects.update_or_create(
-                product=self,
-                material=packaging,
-                fraction=self.properties.packaging_ratio,
+                product=self, material=packaging, fraction=frac,
             )
 
     def add_components(self):

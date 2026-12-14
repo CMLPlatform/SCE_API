@@ -2,6 +2,7 @@ import uuid
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.db.models import Exists, OuterRef
 from django.forms import ModelChoiceField, ModelMultipleChoiceField
 from django.http import JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
@@ -12,7 +13,7 @@ from .models import (
     Institution, Company, Importer, ServiceOperator, Metadata, Facility,
     Document, Material, HazardousMaterial,
     Flow, ProductModel, ProductBatch, ProductItem, SecondaryProduct, 
-    Emission, Composition, DppDetails, ProductProperties,
+    Emission, Composition, Concentration, Component, DppDetails, ProductProperties,
     Activity, ManufacturingProcess, ProductionLine, Process, BackgroundProcess, 
     Exchange, ProductExchange, EnvExchange, Transport, ItemExchange,
     LifeCycleEvent, InspectionEvent, MaintenanceEvent, DisassemblyEvent,
@@ -496,9 +497,14 @@ class PublisherDetailView(OwnedQuerysetMixin, AdminTemplateMixin, DetailView):
                 messages.error(request, f"Error: {publisher.error_message}")
         
         elif action == 'add_subcomponents':
-            # Special action for step 3
-            publisher.production_line.final_product.add_subcomponents()
-            messages.success(request, "Subcomponents added!")
+            # Step 3 extra: replace one component's entry by its own components
+            product = publisher.production_line.final_product.model
+            entry = get_object_or_404(Component, product=product, pk=request.POST.get('component'))
+            if entry.component.composed_of.exists():
+                product.add_subcomponents(entry.component)
+                messages.success(request, f"Subcomponents of {entry.component} added.")
+            else:
+                messages.warning(request, f"{entry.component} has no components of its own.")
         
         elif action == 'publish':
             publisher.create_dpps()
@@ -521,7 +527,18 @@ class PublisherDetailView(OwnedQuerysetMixin, AdminTemplateMixin, DetailView):
             for i in range(1, 6)
         ]
         context['issues'] = publisher.get_issues()
-        context['lca_results'] = SustainabilityEvaluation.objects.filter(is_environmental=True, product=publisher.production_line.final_product)
+        # Step 3 results; these are stored on the product model, see Publisher.run_from_step
+        product = publisher.production_line.final_product.model
+        context['concentrations'] = Concentration.objects.filter(product=product).select_related('material')
+        context['components'] = (
+            Component.objects.filter(product=product)
+            .select_related('component')
+            .annotate(has_subcomponents=Exists(Component.objects.filter(product=OuterRef('component'))))
+        )
+        study = publisher.production_line.final_product.latest_environmental_evaluation
+        context['transport_list'] = publisher.production_line.transport.all()
+        context['lca_study'] = study
+        context['lca_scores'] = SustainabilityScore.objects.filter(evaluation=study).select_related('impact_indicator')
         return context
 
 class DppFullView(DetailView):
