@@ -1,10 +1,12 @@
 """Tests of the UI-driven DSS workflow (ui_views.py, tasks.py, catalogue.py)
 and of the helpers it added to dss.lca."""
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from dpp.models import BackgroundProcess, Company, ProductExchange, ProductionLine, Publisher
 
@@ -12,7 +14,7 @@ from .catalogue import is_computable, load_catalogue, missing_cells, resolve_dpp
 from .forms import WeightsThresholdsForm
 from .lca import build_supply_chain, delete_supply_chain, welding_process_gwp
 from .models import (
-    CritGroup, Criterion, DecisionMatrix, DppDefaults, McdaSession,
+    CritGroup, Criterion, DecisionMatrix, DppDefaults, McdaSession, ResultPlot, Results,
     WeldingSetup, WeldStation,
 )
 from .tests import create_experiment, create_station
@@ -258,6 +260,12 @@ class PdFlowTests(TestCase):
 
         response = self.client.get(reverse("results", kwargs={"token": session.token}))
         self.assertContains(response, "Recommend for KAM")
+        # Plots are stored in the database, so any worker process can serve them
+        plot = ResultPlot.objects.filter(results__session=session).first()
+        self.assertIsNotNone(plot)
+        response = self.client.get(reverse("mcda-plot", kwargs={"token": session.token, "plot_name": plot.name}))
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.content.lstrip().startswith(b"<?xml") or b"<svg" in response.content[:500])
         alt = session.alternatives.get(experiment=self.e1)
         self.client.post(reverse("dss_ui:recommend", kwargs={"token": session.token, "pk": alt.pk}),
                          {"recommended": "1"})
@@ -612,3 +620,38 @@ class PresentationTests(TestCase):
         from scripts.make_criteria_catalogue import dpp_entries
         entries = {e["key"]: e for group in dpp_entries().values() for e in group}
         self.assertEqual(entries["dpp:ProductModel.taric_code"]["label"], "TARIC code available")
+
+
+class ResultsExpiryTests(TestCase):
+    def setUp(self):
+        self.user = make_user()
+        self.client.force_login(self.user)
+        self.session = McdaSession.objects.create(
+            role="pd", user=self.user, status=McdaSession.Status.COMPLETE
+        )
+        self.results = Results.objects.create(session=self.session, title="Test")
+        ResultPlot.objects.create(results=self.results, name="ranking", svg="<svg></svg>")
+
+    def plot_url(self):
+        return reverse("mcda-plot", kwargs={"token": self.session.token, "plot_name": "ranking"})
+
+    def age(self, days):
+        Results.objects.filter(pk=self.results.pk).update(
+            computed_at=timezone.now() - timedelta(days=days))
+
+    def test_fresh_results_are_served(self):
+        page = self.client.get(reverse("results", kwargs={"token": self.session.token}))
+        self.assertContains(page, self.plot_url())
+        plot = self.client.get(self.plot_url())
+        self.assertEqual(plot.status_code, 200)
+        self.assertEqual(plot["Content-Type"], "image/svg+xml")
+        self.assertEqual(Results.delete_expired(), 0)
+
+    def test_expired_results_are_hidden_and_deleted(self):
+        self.age(Results.LIFETIME.days + 1)
+        self.assertEqual(self.client.get(reverse("results", kwargs={"token": self.session.token})).status_code, 404)
+        self.assertEqual(self.client.get(self.plot_url()).status_code, 404)
+        self.assertEqual(Results.delete_expired(), 1)
+        self.assertFalse(ResultPlot.objects.exists())
+        self.session.refresh_from_db()
+        self.assertEqual(self.session.status, McdaSession.Status.CALCULATED)

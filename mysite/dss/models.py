@@ -1,7 +1,9 @@
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
+from django.utils import timezone
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django_countries.fields import CountryField
@@ -412,15 +414,50 @@ class Criterion(models.Model):
         super().save(*args, **kwargs)
 
 class Results(models.Model):
+    """Output of mcda() calculation. Deleted LIFETIME after computing,
+    to limit database size: see delete_expired()."""
+    LIFETIME = timedelta(days=5)
+
     session = models.OneToOneField(
         McdaSession, on_delete=models.CASCADE, primary_key=True, related_name='results'
     )
     title = models.CharField(max_length=255)
-    plots = models.JSONField(default=dict)
     sections = models.JSONField(default=list)
+    computed_at = models.DateTimeField(default=timezone.now, db_index=True)
 
     def __str__(self):
         return f"Results for {self.title}"
+
+    @property
+    def expires_at(self):
+        return self.computed_at + self.LIFETIME
+
+    @classmethod
+    def delete_expired(cls) -> int:
+        """Delete Results (and their plots) older than LIFETIME. Their sessions
+        go back to CALCULATED, so the user can run the MCDA again.
+        Returns the number of deleted Results."""
+        expired = cls.objects.filter(computed_at__lt=timezone.now() - cls.LIFETIME)
+        with transaction.atomic():
+            McdaSession.objects.filter(
+                results__in=expired, status=McdaSession.Status.COMPLETE
+            ).update(status=McdaSession.Status.CALCULATED)
+            _, per_model = expired.delete()
+        return per_model.get(cls._meta.label, 0)
+
+
+class ResultPlot(models.Model):
+    """One figure of a Results, as SVG text."""
+    results = models.ForeignKey(Results, on_delete=models.CASCADE, related_name='plot_set')
+    name = models.CharField(max_length=100)
+    svg = models.TextField()
+
+    class Meta:
+        ordering = ['pk']  # order in which mcda() made them
+        unique_together = ('results', 'name')
+
+    def __str__(self):
+        return f"{self.name} ({self.results})"
 
 
 class DppDefaults(models.Model):

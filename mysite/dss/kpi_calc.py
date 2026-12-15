@@ -12,8 +12,6 @@ from .models import McdaSession, DecisionMatrix, Criterion, CritGroup
 # Results view construction functions
 # -----------------------------------
 
-PLOT_TIMEOUT = 3600  # Cache storage time for figures
-
 # Define display order and labels
 RESULT_NAMES = {
     "decision_matrix":     "Performance matrix",

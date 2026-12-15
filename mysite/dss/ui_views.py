@@ -11,12 +11,12 @@ to the user who made it. The current role is kept in the browser session.
 from collections import defaultdict
 
 from django.contrib import messages
-from django.core.cache import cache
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
 from django.views.generic import CreateView, ListView, TemplateView
@@ -25,10 +25,10 @@ from .catalogue import direction, entries_by_key, is_computable, is_yes_no, load
 from .forms import (
     BaseConfigForm, MissingValuesForm, SamplingConfigForm, WeightsThresholdsForm, used_group_names,
 )
-from .kpi_calc import PLOT_TIMEOUT, _build_sections
+from .kpi_calc import _build_sections
 from .mcda import mcda
 from .models import (
-    CritGroup, Criterion, DecisionMatrix, DppDefaults, Experiment, McdaSession, Results,
+    CritGroup, Criterion, DecisionMatrix, DppDefaults, Experiment, McdaSession, ResultPlot, Results,
     WeldingSetup, WeldStation,
 )
 from .plot import fig_to_bytes
@@ -609,21 +609,27 @@ def sampling_context(session) -> dict:
 
 
 def run_mcda(session) -> None:
-    """Run the MCDA of `session`, cache its plots and store its Results.
+    """Run the MCDA of `session` and store its Results and plots.
+    Also deletes expired Results of all sessions.
     Raises RuntimeError if the MCDA fails."""
+    Results.delete_expired()
     results, plots, title = mcda(session.build_config())
-    for name, fig in plots.items():
-        cache.set(f"mcda_plot_{session.token}_{name}", fig_to_bytes(fig), timeout=PLOT_TIMEOUT)
-    Results.objects.update_or_create(
-        session=session,
-        defaults={
-            "title": title.replace("_", " ").title().replace("maa", "MAA"),
-            "plots": list(plots.keys()),
-            "sections": _build_sections(results),
-        },
-    )
-    session.status = McdaSession.Status.COMPLETE
-    session.save(update_fields=["status"])
+    svgs = {name: fig_to_bytes(fig).decode("utf-8") for name, fig in plots.items()}
+    with transaction.atomic():
+        result, _ = Results.objects.update_or_create(
+            session=session,
+            defaults={
+                "title": title.replace("_", " ").title().replace("maa", "MAA"),
+                "sections": _build_sections(results),
+                "computed_at": timezone.now(),
+            },
+        )
+        result.plot_set.all().delete()
+        ResultPlot.objects.bulk_create(
+            ResultPlot(results=result, name=name, svg=svg) for name, svg in svgs.items()
+        )
+        session.status = McdaSession.Status.COMPLETE
+        session.save(update_fields=["status"])
 
 
 class PreferencesView(UiContextMixin, View):

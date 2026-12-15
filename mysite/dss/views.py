@@ -1,9 +1,9 @@
 import pandas as pd
 
-from django.core.cache import cache
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.views.generic import DetailView
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -22,7 +22,7 @@ from .serializers import (
 )
 from .mcda import McdaConfig, WeightConstraints, mcda, ranking_to_pairwise
 from .models import (
-    McdaSession, DecisionMatrix, Criterion, CritGroup, Results, WeldingSetup,
+    McdaSession, DecisionMatrix, Criterion, CritGroup, Results, ResultPlot, WeldingSetup,
 )
 from .ui_views import ROLES, steps
 from .kpi_calc import (
@@ -144,7 +144,10 @@ class McdaResultsView(DetailView):
     context_object_name = 'result'
 
     def get_object(self, queryset=None):
-        result = get_object_or_404(Results, session__token=self.kwargs["token"])
+        result = get_object_or_404(
+            Results, session__token=self.kwargs["token"],
+            computed_at__gte=timezone.now() - Results.LIFETIME,
+        )
         check_session_access(self.request, result.session)
         return result
 
@@ -155,7 +158,7 @@ class McdaResultsView(DetailView):
         context.update({
             "session": session,
             "title": result.title + " MCDA results",
-            "plot_names": result.plots,
+            "plot_names": list(result.plot_set.values_list("name", flat=True)),
             "sections": result.sections,
         })
         context.update(ui_session_context(session, "results"))
@@ -167,14 +170,17 @@ class McdaResultsView(DetailView):
 
 def plot_view(request, token, plot_name: str) -> HttpResponse:
     """Plots a single figure (embedded in another page)"""
-    fig_bytes = cache.get(f"mcda_plot_{token}_{plot_name}")
-    if fig_bytes is None:
+    plot = ResultPlot.objects.filter(
+        results__session__token=token, name=plot_name,
+        results__computed_at__gte=timezone.now() - Results.LIFETIME,
+    ).only("svg").first()
+    if plot is None:
         return HttpResponse(
-            "Plot not found or session expired.",
+            "Plot not found or results expired.",
             status=404,
             content_type="text/plain",
         )
-    return HttpResponse(fig_bytes, content_type="image/svg+xml")
+    return HttpResponse(plot.svg, content_type="image/svg+xml")
 
 
 @extend_schema(tags=["Decision support"], request=McdaRequestSerializer, responses={200: OpenApiTypes.OBJECT})

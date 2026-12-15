@@ -67,7 +67,7 @@
         </div>
         <img src="{% url 'mcda-plot' token=session.token plot_name=plot_name %}" alt="{{ plot_name|capfirst }} chart" class="d-none"
              onload="this.classList.remove('d-none'); this.previousElementSibling.remove();"
-             onerror="this.previousElementSibling.textContent='Could not load {{ plot_name }}. The chart may have expired.';">
+             onerror="this.previousElementSibling.textContent='Could not load {{ plot_name }}.';">
       </div>
       <figcaption class="card-footer bg-white text-secondary">{{ plot_name|capfirst }}</figcaption>
     </figure>
