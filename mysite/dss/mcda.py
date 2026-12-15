@@ -44,8 +44,9 @@ class McdaConfig:
     groups: Optional[dict[str, list[str]]] = None
     _weights: Optional[dict[str, float]] = None
 
-    # PROMETHEE parameters
-    thresholds: Optional[RangeDict] = None
+    # PROMETHEE parameters. Thresholds are percentages (0-100) of the
+    # better value in each pairwise comparison: see preference_difference().
+    thresholds: Optional[RangeDict] = None  # q, or (q, p) for promethee
     veto_type: str = "no"
     _use_veto: bool = False
     veto_thresholds: Optional[Bounds] = None
@@ -89,39 +90,55 @@ def sample_performance_matrix(df, rng):
 
 def preference_difference(x_a: float, x_b: float, direction: str) -> float:
     """
-    Compute the performance difference between alternatives a and b.
+    Compute the performance difference between alternatives a and b,
+    as a percentage of the better value of the two, so it can be compared
+    directly with the (percentage) thresholds.
     The returned value is positive when alternative a is preferred to
     alternative b on the considered criterion.
 
     For benefit criteria:
         higher values are better, so difference = x_a - x_b
+        relative to |max(x_a, x_b)|
 
     For cost criteria:
         lower values are better, so difference = x_b - x_a
+        relative to |min(x_a, x_b)|
 
     For target criteria:
         closer to target is better, so difference = |x_b - t| - |x_a - t|
+        relative to |t|
+
+    If the reference is 0, max(|x_a|, |x_b|) is used instead.
     """
     x_a = float(x_a)
     x_b = float(x_b)
     try:
         target = float(direction)
-        return abs(x_b - target) - abs(x_a - target)
+        difference = abs(x_b - target) - abs(x_a - target)
+        reference = abs(target)
     except ValueError:
         if direction == "max":
-            return x_a - x_b
+            difference = x_a - x_b
+            reference = abs(max(x_a, x_b))
         elif direction == "min":
-            return x_b - x_a
+            difference = x_b - x_a
+            reference = abs(min(x_a, x_b))
         else:
             raise ValueError(f"Unknown direction: {direction}")
+    if reference == 0:
+        reference = max(abs(x_a), abs(x_b))
+        if reference == 0:
+            return 0.0
+    return 100 * difference / reference
 
 
 def promethee_like_preference(d: float, q: float = 0.0) -> float:
     """
     PROMETHEE-like binary preference function.
 
-    If the advantage of a over b is greater than the indifference
-    threshold q, then preference is complete:
+    If the advantage d of a over b is greater than the indifference
+    threshold q (both in %, see preference_difference), then preference
+    is complete:
         P(a,b) = 1
     Otherwise:
         P(a,b) = 0
@@ -136,7 +153,8 @@ def promethee_linear_preference(d: float, q: float, p: float) -> float:
     """
     PROMETHEE linear preference function.
 
-    Parameters:
+    Parameters (all in %):
+        d : advantage of a over b
         q : indifference threshold
         p : preference threshold
 
@@ -168,6 +186,7 @@ def veto_is_triggered(
     """
     Check whether alternative a is much worse than alternative b
     on at least one criterion with a veto threshold.
+    Veto thresholds are percentages, like the result of preference_difference.
     """
     for c, v in veto_thresholds_dict.items():
         # disadvantage is the inverse of preference
@@ -712,6 +731,10 @@ def promethee_nfs(config: McdaConfig, decision_matrix: pd.DataFrame=None):
     where:
         w_j       = criterion weight
         P_j(a,b)  = unicriterion preference of a over b
+
+    d_j(a,b) is the advantage of a over b, as a percentage of the better
+    of the two values (see preference_difference). The thresholds q_j and
+    p_j and the veto thresholds are percentages too.
 
     Two preference models are supported:
 

@@ -12,8 +12,12 @@ from ..mcda import (
     has_uncertain_performances,
     mcda,
     McdaConfig,
+    preference_difference,
+    promethee_like_preference,
+    promethee_linear_preference,
     sample_performance_matrix,
     set_fixed_weights,
+    veto_is_triggered,
     WeightConstraints,
 )
 from ..models import Criterion, CritGroup, DecisionMatrix, McdaSession
@@ -106,6 +110,44 @@ class TestMcdaUncertainValues(TestCase):
             config.constraints.local["group"]["criterion"], UncertainValue(1.0)
         )
         self.assertEqual(config.thresholds["criterion"], UncertainValue(0.0, 1.0))
+
+
+class PercentageThresholdTests(TestCase):
+    """Differences, and so thresholds, are percentages of the better value of each pair."""
+
+    def test_max_criterion_is_relative_to_the_higher_value(self):
+        self.assertAlmostEqual(preference_difference(100, 90, "max"), 10)
+        self.assertAlmostEqual(preference_difference(90, 100, "max"), -10)
+
+    def test_min_criterion_is_relative_to_the_lower_value(self):
+        self.assertAlmostEqual(preference_difference(10, 12, "min"), 20)
+        self.assertAlmostEqual(preference_difference(12, 10, "min"), -20)
+
+    def test_target_criterion_is_relative_to_the_target(self):
+        # 48 is 2 from target 50, 45 is 5 from it: 3 / 50 = 6 %
+        self.assertAlmostEqual(preference_difference(48, 45, 50), 6)
+        self.assertAlmostEqual(preference_difference(45, 48, "50"), -6)
+
+    def test_zero_reference_falls_back_to_largest_of_pair(self):
+        self.assertAlmostEqual(preference_difference(0, 5, "min"), 100)
+        self.assertAlmostEqual(preference_difference(2, 4, 0), 50)  # target 0
+        self.assertEqual(preference_difference(0, 0, "min"), 0)
+
+    def test_indifference_threshold_in_percent(self):
+        small = preference_difference(100, 95, "max")   # 5 %
+        large = preference_difference(100, 80, "max")   # 20 %
+        self.assertEqual(promethee_like_preference(small, q=10), 0)
+        self.assertEqual(promethee_like_preference(large, q=10), 1)
+        self.assertAlmostEqual(promethee_linear_preference(large, q=10, p=30), 0.5)
+        self.assertEqual(promethee_linear_preference(small, q=0, p=0), 1.0)  # empty pair: usual criterion
+
+    def test_veto_threshold_in_percent(self):
+        df = pd.DataFrame({"cost": [100.0, 130.0]}, index=["cheap", "expensive"])
+        directions = {"cost": "min"}
+        # expensive is 30 % worse than cheap
+        self.assertTrue(veto_is_triggered("expensive", "cheap", df, directions, {"cost": 25}))
+        self.assertFalse(veto_is_triggered("expensive", "cheap", df, directions, {"cost": 35}))
+        self.assertFalse(veto_is_triggered("cheap", "expensive", df, directions, {"cost": 25}))
 
 
 class McdaTest(TestCase):

@@ -8,7 +8,7 @@ from dpp.models import Company, ProductionLine, Publisher
 
 from ..catalogue import load_catalogue, missing_cells
 from ..lca import build_supply_chain, delete_supply_chain
-from ..models import DppDefaults, McdaSession, ResultPlot, WeldingSetup, WeldStation
+from ..models import Criterion, CritGroup, DppDefaults, McdaSession, ResultPlot, WeldingSetup, WeldStation
 from .helpers import SYNC, create_experiment, create_station, make_user
 
 
@@ -350,3 +350,34 @@ class PresentationTests(TestCase):
         from scripts.make_criteria_catalogue import dpp_entries
         entries = {e["key"]: e for group in dpp_entries().values() for e in group}
         self.assertEqual(entries["dpp:ProductModel.taric_code"]["label"], "TARIC code available")
+
+
+class ThresholdPageTests(TestCase):
+    """Step 5.2 with PROMETHEE and a veto: thresholds are entered as percentages."""
+
+    def setUp(self):
+        user = make_user()
+        self.client.force_login(user)
+        self.session = McdaSession.objects.create(
+            user=user, role="pd", status="calculated", scenario="random",
+            method="promethee", weight_mode="flat", veto_type="hard")
+        group = CritGroup.objects.create(session=self.session, name="Economic")
+        Criterion.objects.create(session=self.session, name="cost", group=group, direction="min")
+        self.url = reverse("dss_ui:preferences", kwargs={"token": self.session.token, "part": 2})
+
+    def test_inputs_show_percent(self):
+        response = self.client.get(self.url)
+        self.assertContains(response, 'placeholder="e.g. 20-80"')
+        self.assertContains(response, '<span class="input-group-text">%</span>', count=2)
+
+    def test_invalid_percentages_are_shown(self):
+        response = self.client.post(self.url, {"threshold_cost": "20-5", "veto_cost": "150"})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "The first percentage must be")
+        self.assertContains(response, "Percentages must be between 0 and 100.")
+
+    def test_valid_percentages_are_saved(self):
+        self.client.post(self.url, {"threshold_cost": "5-20", "veto_cost": "40"})
+        self.session.refresh_from_db()
+        self.assertEqual(self.session.thresholds, {"cost": [5, 20]})
+        self.assertEqual(self.session.veto_thresholds, {"cost": 40})

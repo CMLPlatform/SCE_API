@@ -144,10 +144,12 @@ class McdaCalculationViewTest(APITestCase):
             "local_ranks": {"group1": {"crit1": ["nonsense"]}},
             "crit_ranks": {"crit1": 1, "crit2": 2},
         }
+        # alt1 is better by 10-20 % on crit1 (preference threshold 5 %) and by 25 % on
+        # crit2 (6 %), so it is fully preferred whatever the weights: net flows are +-1.
         self.expected_result = {
-            'alt1': {'score': 0.6347775757345835, 'rank': 1.0},
-            'alt2': {'score': -0.6347775757345835, 'rank': 2.0},
-   }
+            'alt1': {'score': 1.0, 'rank': 1.0},
+            'alt2': {'score': -1.0, 'rank': 2.0},
+        }
 
     def test_valid_post_request(self):
         response = self.client.post(

@@ -53,6 +53,43 @@ class PositiveFloatField(forms.FloatField):
         return value
 
 
+def _check_percentage(value: float) -> float:
+    if not 0 <= value <= 100:
+        raise forms.ValidationError("Percentages must be between 0 and 100.")
+    return value
+
+
+class PercentField(PositiveFloatField):
+    """A single percentage, 0-100. Empty means 0."""
+    def clean(self, value):
+        return _check_percentage(super().clean(value))
+
+
+class PercentPairField(forms.Field):
+    """
+    A pair of percentages, e.g. indifference and preference thresholds:
+    "20-80" or "20, 80", with 0 <= lo <= hi <= 100.
+    Returns tuple[float, float]; empty means (0, 0).
+    """
+    widget = forms.TextInput(attrs={"placeholder": "e.g. 20-80"})
+
+    def to_python(self, value):
+        if not value or not value.strip():
+            return (0.0, 0.0)
+        parts = value.split(",") if "," in value else value.split("-")
+        if len(parts) != 2:
+            raise forms.ValidationError("Give two percentages, e.g. 3-15.")
+        try:
+            lo, hi = (float(part.strip()) for part in parts)
+        except ValueError:
+            raise forms.ValidationError("Give two percentages, e.g. 3-15.")
+        _check_percentage(lo)
+        _check_percentage(hi)
+        if lo > hi:
+            raise forms.ValidationError("The first percentage must be ≤ the second.")
+        return (lo, hi)
+
+
 class OrderingEntryField(forms.Field):
     """
     Represents a single ordering constraint: "A > B, 0.8"
@@ -253,20 +290,20 @@ class WeightsThresholdsForm(forms.Form):
         # -- thresholds: always, shape depends on method --------------
         for criterion in criteria:
             if session.method == "promethee":
-                self.fields[f"threshold_{criterion}"] = WeightField(
-                    label=f"Threshold — {criterion} (indifference, preference)",
+                self.fields[f"threshold_{criterion}"] = PercentPairField(
+                    label=f"Threshold — {criterion} (indifference, preference %)",
                     required=False,
                 )
             else:
-                self.fields[f"threshold_{criterion}"] = PositiveFloatField(
-                    label=f"Threshold — {criterion}", required=False
+                self.fields[f"threshold_{criterion}"] = PercentField(
+                    label=f"Threshold — {criterion} (%)", required=False
                 )
 
         # -- veto_thresholds: veto_type != "no" -----------------------
         if session.veto_type != "no":
             for criterion in criteria:
-                self.fields[f"veto_{criterion}"] = PositiveFloatField(
-                    label=f"Veto threshold — {criterion}", required=False
+                self.fields[f"veto_{criterion}"] = PercentField(
+                    label=f"Veto threshold — {criterion} (%)", required=False
                 )
 
         # -- penalty_factor: veto_type == "soft" ----------------------
@@ -337,17 +374,8 @@ class WeightsThresholdsForm(forms.Form):
                 crit_weights = {c: d[f"local_weight_{c}"] for c in criteria}
                 session.criterion_weights = maybe_normalize(crit_weights, session)
 
+        # Percentages: PercentField or PercentPairField (promethee)
         session.thresholds = {c: d[f"threshold_{c}"] for c in criteria}
-        if session.method == "promethee":
-            for crit in criteria:
-                threshold = session.thresholds[crit]
-                if threshold == 0:
-                    session.thresholds[crit] = (0, 1e10)
-                elif threshold and not isinstance(threshold, tuple):
-                    # self.add_error(
-                    raise forms.ValidationError({
-                        f"threshold_{crit}": "Should be formatted as: 0.1, 0.2."
-                    })
 
         if session.veto_type != "no":
             session.veto_thresholds = {c: d[f"veto_{c}"] for c in criteria}

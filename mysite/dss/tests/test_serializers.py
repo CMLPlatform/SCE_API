@@ -111,6 +111,28 @@ class TestSerializers(TestCase):
 
         self.assertFalse(serializer.is_valid())
 
+    def test_thresholds_are_percentages(self):
+        data = {
+            "decision_matrix": {"a": {"criterion": 1}, "b": {"criterion": 2}},
+            "directions": {"criterion": "max"},
+            "scenario": "deterministic",
+            "method": "promethee",
+            "weight_mode": "equal",
+            "groups": {"group": ["criterion"]},
+            "thresholds": {"criterion": [5, 20]},
+            "veto_type": "hard",
+            "veto_thresholds": {"criterion": 50},
+        }
+        serializer = McdaRequestSerializer(data=data)
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertEqual(serializer.validated_data["veto_thresholds"], {"criterion": 50})
+        for field, value in [("thresholds", {"criterion": [5, 150]}),
+                             ("veto_thresholds", {"criterion": 101}),
+                             ("veto_thresholds", {"criterion": [10, 20]})]:
+            serializer = McdaRequestSerializer(data={**data, field: value})
+            self.assertFalse(serializer.is_valid(), value)
+            self.assertIn(field, serializer.errors)
+
     def test_experiment_serializer_uses_snake_case(self):
         serializer = ExperimentSerializer(data=TEST_EXPERIMENT)
         serializer.is_valid(raise_exception=True)

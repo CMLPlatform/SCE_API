@@ -575,11 +575,11 @@ def weights_context(session) -> dict:
         for group in group_names
     }
     threshold_hint = (
-        "PROMETHEE requires an indifference and preference threshold per criterion "
-        "(leave empty or enter a range: q, p)."
+        "Indifference and preference threshold per criterion. "
         if session.method == "promethee"
-        else "Enter the threshold value for each criterion. (Optional)"
-    )
+        else "Indifference threshold per criterion (optional). "
+    ) + ("As % of the better value in each comparison "
+         "(for KPIs with a target value: % of the target).")
     return {
         "criteria": directions,
         "groups": group_names,

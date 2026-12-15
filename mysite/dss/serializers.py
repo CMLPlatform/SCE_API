@@ -56,6 +56,14 @@ def _validate_uncertain(v, positive: bool=False) -> UncertainValue:
             raise ValueError(f"First must be ≤ second value: {result}.")
     return result
 
+
+def validate_percentage(v) -> UncertainValue:
+    """A percentage (0-100), or a [lo, hi] pair of percentages. Used for thresholds."""
+    result = _validate_uncertain(v, positive=True)
+    if result.max > 100:
+        raise ValueError(f"Percentages must be at most 100: {result}.")
+    return result
+
 @extend_schema_field({
     "oneOf": [
         {"type": "number", "minimum": 0},
@@ -302,9 +310,12 @@ class McdaRequestSerializer(serializers.Serializer):
     local_weights = serializers.DictField(required=False)  # {"group": {"criterion": weight|(min, max)}}
     crit_weights = serializers.DictField(required=False)   # {"criterion": weight|(min, max)}
 
-    thresholds = serializers.DictField(required=False)  # Promethee parameters: {"criterion": (q, p)} or {"criterion": q}, where q=indifference, p=preference
+    # Promethee parameters: {"criterion": (q, p)} or {"criterion": q}, where q=indifference, p=preference.
+    # Thresholds are percentages (0-100) of the better value in each pairwise comparison
+    # (for criteria with a target value: of the target).
+    thresholds = serializers.DictField(required=False)
     veto_type = serializers.ChoiceField(choices=McdaSession.VetoType.choices, default="no")
-    veto_thresholds = serializers.DictField(required=False)  # {"criterion": value}
+    veto_thresholds = serializers.DictField(required=False)  # {"criterion": percentage}, like thresholds
     penalty_factor = serializers.FloatField(min_value=0, default=0.5)  # used if veto_type=="soft"
 
     n_samples = serializers.IntegerField(min_value=1, required=False)
@@ -387,7 +398,7 @@ class McdaRequestSerializer(serializers.Serializer):
     def validate_thresholds(self, value):
         for crit, v in value.items():
             try:
-                value[crit] = _validate_uncertain(v, True)
+                value[crit] = validate_percentage(v)
             except (ValueError, TypeError) as e:
                 raise ValidationError(f"['{crit}']: {e}")
         return value
@@ -395,10 +406,10 @@ class McdaRequestSerializer(serializers.Serializer):
     def validate_veto_thresholds(self, value):
         for crit, v in value.items():
             try:
-                fv = float(v)
-                if fv <= 0:
-                    raise ValueError("Veto threshold must be > 0.")
-                value[crit] = fv
+                percentage = validate_percentage(v)
+                if percentage.is_uncertain:
+                    raise ValueError("Veto threshold must be a single percentage.")
+                value[crit] = percentage.min
             except (ValueError, TypeError) as e:
                 raise ValidationError(f"['{crit}']: {e}")
         return value

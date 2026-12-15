@@ -252,8 +252,9 @@ class McdaSession(models.Model):
     group_weights    = models.JSONField(null=True)  # {"group_name": float | [lo, hi]}
     local_weights    = models.JSONField(null=True)  # {"group": {"criterion": float | [lo, hi]}}
     criterion_weights= models.JSONField(null=True)  # {"criterion": float | [lo, hi]}
-    thresholds       = models.JSONField(null=True)  # {"criterion": float | [lo, hi]}
-    veto_thresholds  = models.JSONField(null=True)  # {"criterion": float}
+    # Thresholds in % of the better value per pairwise comparison (see mcda.preference_difference)
+    thresholds       = models.JSONField(null=True)  # {"criterion": % | [indifference %, preference %]}
+    veto_thresholds  = models.JSONField(null=True)  # {"criterion": %}
     penalty_factor   = models.FloatField(default=0.5)
 
     # Form 3 - conditional
