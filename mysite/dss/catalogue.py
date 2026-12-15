@@ -7,6 +7,8 @@ of experiments and productivity KPIs of welding setups are added at runtime.
 
 An entry is a dict with at least: key, label, source (kpi | lca | dpp |
 manual), type (min | max | binary | a numeric target), unit, roles, group.
+KPI entries may have calculated_for: the roles whose calculation provides
+the value (default: every role); other roles enter it by hand.
 """
 import json
 from decimal import Decimal
@@ -132,8 +134,9 @@ def is_computable(entry: dict, role: str) -> bool:
     """Whether the calculation step (step 4) provides the value, so the user
     need not enter it in step 3.
 
-    - KPIs: calculated (quality and productivity parameters come from the
-      experiment or setup; when an alternative lacks one, see `missing_cells`).
+    - KPIs: calculated for the roles in the entry's "calculated_for" (default:
+      every role); quality and productivity parameters come from the
+      experiment or setup; when an alternative lacks one, see `missing_cells`.
     - LCA indicators: calculated for KAM; PD only runs climate change.
     - dpp attributes: presence (binary) of attributes, boolean attributes and
       the number of linked objects (count), of the objects the supply chain
@@ -143,7 +146,10 @@ def is_computable(entry: dict, role: str) -> bool:
     """
     source = entry["source"]
     if source == "kpi":
-        return True
+        if "calculated_for" not in entry:
+            return True
+        else:
+            return role in entry["calculated_for"]
     if source == "lca":
         return role == "kam" or entry["key"] == f"lca:{GWP_METHOD}"
     if source == "dpp":

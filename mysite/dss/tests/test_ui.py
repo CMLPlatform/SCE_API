@@ -121,6 +121,29 @@ class PdFlowTests(TestCase):
         self.e1.refresh_from_db()
         self.assertTrue(self.e1.recommended)
 
+    def test_pd_enters_production_cycle_time(self):
+        """The PD calculation has no cycle time: PD selects it as an entered criterion."""
+        session = self.start()
+        url = reverse("dss_ui:criteria", kwargs={"token": session.token})
+        entry = next(e for g in self.client.get(url).context["groups"] for e in g["entries"]
+                     if e["key"] == "kpi:Production cycle time")
+        self.assertFalse(entry["computable"])  # shown with the "enter" badge
+
+        response = self.client.post(url, {"criteria": ["kpi:Process energy use", "kpi:Production cycle time"]})
+        self.assertRedirects(response, reverse("dss_ui:values", kwargs={"token": session.token}))
+        cycle_time = session.all_criteria.get(key="kpi:Production cycle time")
+        self.assertEqual((cycle_time.source, cycle_time.mandatory), ("manual", True))
+        self.assertEqual(session.all_criteria.get(key="kpi:Process energy use").source, "kpi")
+
+        cells = missing_cells(session)
+        self.assertEqual({c for c, _ in cells}, {cycle_time})
+        data = {f"value_{c.pk}_{a.pk}": value for (c, a), value in zip(cells, ["240", "300"])}
+        self.client.post(reverse("dss_ui:values", kwargs={"token": session.token}), data)
+        session.refresh_from_db()
+        self.assertEqual(session.status, "calculated", session.error_message)
+        entered = sorted(alt.values[cycle_time.name] for alt in session.alternatives.all())
+        self.assertEqual(entered, [240, 300])
+
     def test_other_users_cannot_open_a_session(self):
         session = self.start()
         self.client.force_login(make_user("someone-else"))

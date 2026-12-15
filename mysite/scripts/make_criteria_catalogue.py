@@ -24,8 +24,8 @@ dpp fields, by kind ("field_type"):
   alternatives apart.
 
 Re-running the script keeps manual changes: entries are matched by "key", and
-their annotations (type, label, group, enabled, roles, unit, description) are
-kept. Entries added by hand (not generated) are kept as well, except dpp
+edits (type, label, group, enabled, roles, calculated_for, unit, description)
+are kept. Entries added by hand (not generated) are kept as well, except dpp
 entries: those the script no longer generates are dropped (and printed).
 """
 import json
@@ -36,7 +36,7 @@ from django.db import models
 from django.utils.text import capfirst
 
 CATALOGUE_PATH = Path(__file__).resolve().parent.parent / "dss" / "data" / "criteria_catalogue.json"
-ANNOTATIONS = ("type", "label", "enabled", "roles", "unit", "description")
+ANNOTATIONS = ("type", "label", "enabled", "roles", "calculated_for", "unit", "description")
 BOTH = ["pd", "kam"]
 
 # (label, group, type, unit, roles), in the order of calculate_experiment_kpis
@@ -49,8 +49,13 @@ KPIS = [
     ("Maintenance costs", "Economic", "min", "€/year", ["kam"]),
     ("Scrap rate", "Circularity", "min", "", ["kam"]),
     ("Recyclability", "Circularity", "max", "", ["kam"]),
-    ("Production cycle time", "Productivity", "min", "s", ["kam"]),
+    ("Production cycle time", "Productivity", "min", "s", BOTH),
 ]
+# KPIs that only the calculation of some roles provides; other roles enter them
+# by hand (see dss.catalogue.is_computable). The PD calculation has no cycle time.
+KPI_CALCULATED_FOR = {
+    "Production cycle time": ["kam"],
+}
 KPI_DESCRIPTIONS = {
     "Process carbon footprint": "Greenhouse gas emissions of the welding process only "
                                 "(electricity and consumables), from the LCA.",
@@ -186,11 +191,14 @@ def generate() -> list[dict]:
     """The catalogue as the script would make it without manual changes."""
     groups: dict[str, list[dict]] = {}
     for label, group, ctype, unit, roles in KPIS:
-        groups.setdefault(group, []).append({
+        entry = {
             "key": f"kpi:{label}", "label": label, "source": "kpi", "type": ctype,
             "unit": unit, "roles": roles, "enabled": True,
             "description": KPI_DESCRIPTIONS.get(label, ""),
-        })
+        }
+        if label in KPI_CALCULATED_FOR:
+            entry["calculated_for"] = KPI_CALCULATED_FOR[label]
+        groups.setdefault(group, []).append(entry)
     groups[LCA_GROUP] = [
         {
             "key": f"lca:{name.lower()}", "label": name[0].upper() + name[1:],

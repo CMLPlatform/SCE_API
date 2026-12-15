@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 
 from django.test import TestCase
 
-from ..catalogue import is_computable, load_catalogue, resolve_dpp_value
+from ..catalogue import entries_by_key, is_computable, load_catalogue, resolve_dpp_value
 from ..lca import build_supply_chain
 from ..models import DecisionMatrix, McdaSession
 from .helpers import create_experiment, make_user
@@ -18,6 +18,13 @@ class CatalogueTests(TestCase):
         self.assertIn("kpi:Total production costs", kam_keys)
         self.assertIn("lca:climate change", pd_keys)
         self.assertNotIn("lca:acidification", pd_keys)  # PD only runs GWP
+
+    def test_pd_enters_production_cycle_time(self):
+        """PD may select the cycle time, but its calculation does not provide it."""
+        pd_entries = entries_by_key("pd")
+        self.assertFalse(is_computable(pd_entries["kpi:Production cycle time"], "pd"))
+        self.assertTrue(is_computable(pd_entries["kpi:Process energy use"], "pd"))
+        self.assertTrue(is_computable(entries_by_key("kam")["kpi:Production cycle time"], "kam"))
 
     def test_untyped_entries_are_not_selectable(self):
         for group in load_catalogue("kam"):
@@ -34,6 +41,9 @@ class CatalogueTests(TestCase):
 
     def test_computability(self):
         self.assertTrue(is_computable({"source": "kpi", "key": "kpi:x", "type": "min"}, "pd"))
+        kam_only = {"source": "kpi", "key": "kpi:x", "type": "min", "calculated_for": ["kam"]}
+        self.assertFalse(is_computable(kam_only, "pd"))
+        self.assertTrue(is_computable(kam_only, "kam"))
         self.assertTrue(is_computable({"source": "lca", "key": "lca:climate change", "type": "min"}, "pd"))
         self.assertFalse(is_computable({"source": "lca", "key": "lca:land use", "type": "min"}, "pd"))
         self.assertTrue(is_computable({"source": "lca", "key": "lca:land use", "type": "min"}, "kam"))
@@ -53,6 +63,16 @@ class CatalogueScriptTests(TestCase):
         super().setUpClass()
         from scripts.make_criteria_catalogue import dpp_entries
         cls.entries = {e["key"]: e for group in dpp_entries().values() for e in group}
+
+    def test_calculated_for_is_generated_and_kept(self):
+        from scripts.make_criteria_catalogue import KPI_CALCULATED_FOR, merge
+        self.assertEqual(KPI_CALCULATED_FOR["Production cycle time"], ["kam"])
+        generated = [{"name": "Productivity", "entries": [
+            {"key": "kpi:Production cycle time", "roles": ["pd", "kam"], "calculated_for": ["kam"]}]}]
+        existing = [{"name": "Productivity", "entries": [
+            {"key": "kpi:Production cycle time", "roles": ["pd", "kam"], "calculated_for": []}]}]
+        merged = merge(generated, existing)
+        self.assertEqual(merged[0]["entries"][0]["calculated_for"], [])  # manual change kept
 
     def test_optional_link_is_binary(self):
         entry = self.entries["dpp:ProductionLine.facility"]  # null=True

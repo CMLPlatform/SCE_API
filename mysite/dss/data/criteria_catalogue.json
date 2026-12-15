@@ -125,10 +125,14 @@
           "type": "min",
           "unit": "s",
           "roles": [
+            "pd",
             "kam"
           ],
           "enabled": true,
-          "description": ""
+          "description": "",
+          "calculated_for": [
+            "kam"
+          ]
         }
       ]
     },
