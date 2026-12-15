@@ -22,7 +22,7 @@ Reference data (circularity indicators, document labels, socio-economic indicato
 pip install -r requirements-dev.txt
 cd mysite
 DJANGO_SECRET_KEY=test python manage.py test api dpp accounts
-DJANGO_SECRET_KEY=test DJANGO_SETTINGS_MODULE=mysite.settings pytest dss/tests.py
+DJANGO_SECRET_KEY=test DJANGO_SETTINGS_MODULE=mysite.settings pytest dss/tests
 ```
 The same commands run in GitHub Actions on every push.
 
