@@ -126,8 +126,8 @@ class TestSerializers(TestCase):
         serializer = McdaRequestSerializer(data=data)
         self.assertTrue(serializer.is_valid(), serializer.errors)
         self.assertEqual(serializer.validated_data["veto_thresholds"], {"criterion": 50})
-        for field, value in [("thresholds", {"criterion": [5, 150]}),
-                             ("veto_thresholds", {"criterion": 101}),
+        for field, value in [("thresholds", {"criterion": [5, 1500]}),
+                             ("veto_thresholds", {"criterion": 1010}),
                              ("veto_thresholds", {"criterion": [10, 20]})]:
             serializer = McdaRequestSerializer(data={**data, field: value})
             self.assertFalse(serializer.is_valid(), value)

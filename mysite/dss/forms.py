@@ -54,13 +54,13 @@ class PositiveFloatField(forms.FloatField):
 
 
 def _check_percentage(value: float) -> float:
-    if not 0 <= value <= 100:
-        raise forms.ValidationError("Percentages must be between 0 and 100.")
+    if not 0 <= value <= 1000:
+        raise forms.ValidationError("Percentages must be between 0 and 1000.")
     return value
 
 
 class PercentField(PositiveFloatField):
-    """A single percentage, 0-100. Empty means 0."""
+    """A single percentage, 0-1000. Empty means 0."""
     def clean(self, value):
         return _check_percentage(super().clean(value))
 
@@ -68,7 +68,7 @@ class PercentField(PositiveFloatField):
 class PercentPairField(forms.Field):
     """
     A pair of percentages, e.g. indifference and preference thresholds:
-    "20-80" or "20, 80", with 0 <= lo <= hi <= 100.
+    "20-80" or "50, 200", with 0 <= lo <= hi <= 1000.
     Returns tuple[float, float]; empty means (0, 0).
     """
     widget = forms.TextInput(attrs={"placeholder": "e.g. 20-80"})
@@ -78,15 +78,15 @@ class PercentPairField(forms.Field):
             return (0.0, 0.0)
         parts = value.split(",") if "," in value else value.split("-")
         if len(parts) != 2:
-            raise forms.ValidationError("Give two percentages, e.g. 3-15.")
+            raise forms.ValidationError("Give two percentages, e.g. 50-200.")
         try:
             lo, hi = (float(part.strip()) for part in parts)
         except ValueError:
-            raise forms.ValidationError("Give two percentages, e.g. 3-15.")
+            raise forms.ValidationError("Give two percentages, e.g. 50-200.")
         _check_percentage(lo)
         _check_percentage(hi)
         if lo > hi:
-            raise forms.ValidationError("The first percentage must be ≤ the second.")
+            raise forms.ValidationError("The first percentage must be the smallest.")
         return (lo, hi)
 
 
@@ -374,7 +374,7 @@ class WeightsThresholdsForm(forms.Form):
                 crit_weights = {c: d[f"local_weight_{c}"] for c in criteria}
                 session.criterion_weights = maybe_normalize(crit_weights, session)
 
-        # Percentages: PercentField or PercentPairField (promethee)
+        # Percentages: PercentField or PercentPairField (PROMETHEE)
         session.thresholds = {c: d[f"threshold_{c}"] for c in criteria}
 
         if session.veto_type != "no":

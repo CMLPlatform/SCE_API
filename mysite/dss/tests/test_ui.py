@@ -394,10 +394,10 @@ class ThresholdPageTests(TestCase):
         self.assertContains(response, '<span class="input-group-text">%</span>', count=2)
 
     def test_invalid_percentages_are_shown(self):
-        response = self.client.post(self.url, {"threshold_cost": "20-5", "veto_cost": "150"})
+        response = self.client.post(self.url, {"threshold_cost": "20-5", "veto_cost": "1500"})
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "The first percentage must be")
-        self.assertContains(response, "Percentages must be between 0 and 100.")
+        self.assertContains(response, "Percentages must be between 0 and 1000.")
 
     def test_valid_percentages_are_saved(self):
         self.client.post(self.url, {"threshold_cost": "5-20", "veto_cost": "40"})

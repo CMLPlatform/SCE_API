@@ -180,22 +180,18 @@ def promethee_linear_preference(d: float, q: float, p: float) -> float:
     return (d - q) / (p - q)
 
 
-def veto_is_triggered(
-    a, b, df_current, directions_dict, veto_thresholds_dict
-):
+def veto_is_triggered(a, b, df, directions_dict, veto_thresholds_dict):
     """
     Check whether alternative a is much worse than alternative b
     on at least one criterion with a veto threshold.
     Veto thresholds are percentages, like the result of preference_difference.
     """
-    for c, v in veto_thresholds_dict.items():
+    for crit, threshold in veto_thresholds_dict.items():
         # disadvantage is the inverse of preference
         disadvantage = -preference_difference(
-            df_current.loc[a, c],
-            df_current.loc[b, c],
-            directions_dict[c]
+            df.loc[a, crit], df.loc[b, crit], directions_dict[crit]
         )
-        if disadvantage > v:
+        if disadvantage > threshold:
             return True
     return False
 

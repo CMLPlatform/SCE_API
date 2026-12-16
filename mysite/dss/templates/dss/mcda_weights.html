@@ -150,7 +150,7 @@
               <th scope="row" class="fw-normal"><label for="{{ field.id_for_label }}">{{ criterion }}</label></th>
               <td>
                 <div class="input-group{% if field.errors %} has-validation{% endif %}">
-                  <input type="number" id="{{ field.id_for_label }}" name="{{ field.html_name }}" value="{{ field.value|default:'' }}" min="0" max="100" step="any" placeholder="e.g. 20"
+                  <input type="number" id="{{ field.id_for_label }}" name="{{ field.html_name }}" value="{{ field.value|default:'' }}" min="0" max="1000" step="any" placeholder="e.g. 20"
                          class="form-control{% if field.errors %} is-invalid{% endif %}">
                   <span class="input-group-text">%</span>
                   {% if field.errors %}<div class="invalid-feedback">{{ field.errors|join:", " }}</div>{% endif %}

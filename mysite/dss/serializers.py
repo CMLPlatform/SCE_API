@@ -58,10 +58,10 @@ def _validate_uncertain(v, positive: bool=False) -> UncertainValue:
 
 
 def validate_percentage(v) -> UncertainValue:
-    """A percentage (0-100), or a [lo, hi] pair of percentages. Used for thresholds."""
+    """A percentage (0-1000), or a [lo, hi] pair of percentages. Used for thresholds."""
     result = _validate_uncertain(v, positive=True)
-    if result.max > 100:
-        raise ValueError(f"Percentages must be at most 100: {result}.")
+    if result.max > 1000:
+        raise ValueError(f"Percentages must be at most 1000: {result}.")
     return result
 
 @extend_schema_field({
@@ -406,10 +406,10 @@ class McdaRequestSerializer(serializers.Serializer):
     def validate_veto_thresholds(self, value):
         for crit, v in value.items():
             try:
-                percentage = validate_percentage(v)
-                if percentage.is_uncertain:
-                    raise ValueError("Veto threshold must be a single percentage.")
-                value[crit] = percentage.min
+                fv = float(v)
+                if fv < 0 or fv > 1000:
+                    raise ValueError("Veto threshold must be in range 0-1000%.")
+                value[crit] = fv
             except (ValueError, TypeError) as e:
                 raise ValidationError(f"['{crit}']: {e}")
         return value
