@@ -28,15 +28,23 @@ def base_material(experiment: Experiment) -> str | None:
         name = str(material.get("name", "")).lower()
         if "alumin" in name:
             found.add("aluminium")
-        elif "steel" in name:
+        if "steel" in name:
             found.add("steel")
     return found.pop() if len(found) == 1 else None
 
 
 def process_choices() -> list[tuple[str, str]]:
-    """All pre-/post-process names, as (name, label)."""
-    names = sorted({p for processes in load_process_defaults().values() for p in processes})
-    return [(name, name.replace("_", " ").capitalize()) for name in names]
+    """All pre-/post-process names, as (name, label). A process that applies
+    to only some base materials says so: "Pickling (steel only)"."""
+    defaults = load_process_defaults()
+    choices = []
+    for name in sorted({p for processes in defaults.values() for p in processes}):
+        label = name.replace("_", " ").capitalize()
+        materials = [m for m, processes in defaults.items() if name in processes]
+        if len(materials) < len(defaults):
+            label += f" ({', '.join(materials)} only)"
+        choices.append((name, label))
+    return choices
 
 
 def default_process_time(name: str, material: str | None) -> float | list[float]:
@@ -44,9 +52,9 @@ def default_process_time(name: str, material: str | None) -> float | list[float]
     process_defaults.json; any material that has the process otherwise."""
     defaults = load_process_defaults()
     for key in ([material] if material in defaults else []) + list(defaults):
-        params = defaults[key].get(name, {}).get("parameters", {})
-        if "time_min" in params:
-            low, high = params["time_min"]
+        process = defaults[key].get(name, {})
+        if "time_min" in process:
+            low, high = process["time_min"]
             return low if low == high else [low, high]
     return 0.0
 
@@ -190,6 +198,18 @@ class SetupForm(forms.ModelForm):
                 cleaned[f"prod_{i}"] = parse_productivity_value(cleaned.get(f"prod_{i}"))
             except forms.ValidationError as error:
                 self.add_error(f"prod_{i}", error)
+        # Pre-/post-processes must apply to the experiment's base material
+        # (unknown or mixed material: any process is allowed)
+        experiment = cleaned.get("experiment")
+        material = base_material(experiment) if experiment else None
+        if material:
+            applicable = load_process_defaults()[material]
+            labels = dict(self.fields["preprocesses"].choices)
+            for field in ("preprocesses", "postprocesses"):
+                wrong = [labels[name] for name in cleaned.get(field, [])
+                         if name not in applicable]
+                if wrong:
+                    self.add_error(field, f"Not applicable to {material}: {', '.join(wrong)}.")
         return cleaned
 
     def save(self, commit=True):
