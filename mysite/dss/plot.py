@@ -3,7 +3,10 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 plt.switch_backend('agg')
-
+plt.rcParams.update({
+    "pdf.use14corefonts": True,  # embed editable fonts in PDF
+    "svg.fonttype": "none",
+})
 
 # Common figure settings
 FIG_W = 12
@@ -390,7 +393,7 @@ def smaa_figures(smaa_out: dict):
     # - mean-net-flow column.
 
     cmap = plt.get_cmap("Greens").copy()
-    cmap.set_bad(color="#f2f2f2")
+    cmap.with_extremes(bad="#f2f2f2")
 
     fig, ax = plt.subplots(figsize=(FIG_W + 2, FIG_H))
     im = ax.imshow(

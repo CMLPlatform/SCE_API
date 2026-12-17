@@ -213,8 +213,6 @@ body.app { background: #fff; }
 .related-widget-wrapper-link img { width: 18px; height: 18px; }
 
 /* Decision support wizard */
-.wizard-steps { display: flex; justify-content: space-between; font-size: 0.875rem; color: var(--sce-muted); margin-top: 0.5rem; }
-.wizard-steps .current { color: var(--sce-primary); font-weight: 500; }
 .option-card {
   display: flex; gap: 12px; height: 100%; cursor: pointer;
   border: 1px solid #CBCED1; border-radius: 8px; padding: 12px 16px; background: #fff;
@@ -244,3 +242,10 @@ body.auth { background: var(--sce-head); }
 
 /* Flowchart */
 .mermaid { background: #fff; margin: 0; }
+
+/* Decision support: importance blocks (dss importance.js) */
+.imp-block { width: 2rem; height: 1.25rem; border: 1px solid var(--bs-border-color); border-radius: 4px; background: #fff; padding: 0; }
+.imp-block:hover { border-color: var(--sce-primary); }
+.imp-block:focus-visible { outline: 2px solid var(--sce-primary); outline-offset: 1px; }
+.importance-bar { display: flex; height: 1.5rem; border-radius: 6px; overflow: hidden; background: var(--bs-light); }
+.importance-segment { display: flex; align-items: center; justify-content: center; color: #fff; font-size: 0.75rem; font-weight: 500; transition: width 0.2s; }

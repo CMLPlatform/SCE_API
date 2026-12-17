@@ -1,5 +1,5 @@
 {% extends "dpp/generic_detail.html" %}
-{% load dpp_extras %}
+{% load dpp_extras %} <!-- contains get_fields filter -->
 
 {% block breadcrumbs %}
 <nav aria-label="breadcrumb">
@@ -96,7 +96,7 @@
           <ul class="list-group list-group-flush">
             {% for flow in missing_bom %}
             <li class="list-group-item d-flex justify-content-between align-items-center">
-              <a href="{% url 'dpp:product_detail' flow.product.pk %}">{{ flow.product.model.name }}</a>
+              <a href="{% url 'dpp:productmodel_detail' flow.product.pk %}">{{ flow.product.model.name }}</a>
               <span class="badge rounded-pill text-bg-light">{{ flow.type }}</span>
             </li>
             {% empty %}
@@ -106,6 +106,21 @@
         </div>
       </div>
     </div>
+  </div>
+  <div class="bg-white rounded-lg shadow-md overflow-hidden">
+    <h2 class="px-4 text-xl font-semibold">Componets with missing BoM</h2>
+    <table>
+    <tbody class="{% cycle 'bg-gray-50' 'bg-white' %} divide-gray-200">
+      {% for flow in missing_bom %}
+      <tr>
+        <td class="px-3 py-1">Type: {{flow.type}}</td>
+        <td class="px-3 py-1"><a href="{% url app_label|add:':productmodel_detail' flow.product.pk %}">{{flow.product.model.name}}</a></td>
+      </tr>
+      {% empty%}
+      <tr class="px-3 py-1">None</tr>
+      {% endfor %}
+    </tbody>
+    </table>
   </div>
 
   {# ── DPP details ── #}

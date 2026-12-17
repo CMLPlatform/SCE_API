@@ -1,0 +1,26 @@
+{% load dss_tags %}{% comment %}
+  Partial: importance_field.html — importance of one group or criterion as
+  1-5 clickable blocks (see static importance.js). Writes the normalised
+  weight (or "lo, hi" for ranges) into the hidden form field.
+  Variables: field (WeightField), label, range (boolean)
+{% endcomment %}
+<div class="importance-item mb-2">
+  <div class="d-flex justify-content-between align-items-baseline gap-2">
+    <span class="importance-label" id="{{ field.id_for_label }}_label">{{ label }}</span>
+    <span class="importance-pct small text-secondary" aria-live="polite"></span>
+  </div>
+  {% if range %}
+  {% for bound, bound_label in "lo:least,hi:most"|pairs %}
+  <div class="importance-blocks d-flex align-items-center gap-1" data-bound="{{ bound }}" role="group" aria-label="{{ label }}: {{ bound_label }} important">
+    <span class="small text-secondary" style="width: 3rem">{{ bound_label }}</span>
+    {% for level in "12345" %}<button type="button" class="imp-block" data-level="{{ level }}" aria-label="{{ level }} of 5" aria-pressed="false"></button>{% endfor %}
+  </div>
+  {% endfor %}
+  {% else %}
+  <div class="importance-blocks d-flex gap-1" data-bound="single" role="group" aria-labelledby="{{ field.id_for_label }}_label">
+    {% for level in "12345" %}<button type="button" class="imp-block" data-level="{{ level }}" aria-label="{{ level }} of 5" aria-pressed="false"></button>{% endfor %}
+  </div>
+  {% endif %}
+  <input type="hidden" name="{{ field.html_name }}" id="{{ field.id_for_label }}" value="{{ field.value|default:'' }}">
+  {% if field.errors %}<div class="invalid-feedback d-block">{{ field.errors|join:", " }}</div>{% endif %}
+</div>

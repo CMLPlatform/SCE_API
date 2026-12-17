@@ -1,0 +1,61 @@
+{
+  "steel": {
+    "alkaline_degreasing": {
+      "time_min": [5, 15],
+      "standard": "ASTM B183",
+      "description": "Remove oils, grease, and contaminants from steel surface"
+    },
+    "pickling": {
+      "time_min": [10, 30],
+      "standard": "ASTM A380, ISO 16048",
+      "description": "Remove weld scale and oxides using acid solutions"
+    },
+    "passivation": {
+      "time_min": [20, 30],
+      "standard": "ASTM A380, ASTM A967",
+      "description": "Form protective oxide layer on stainless steel surface"
+    },
+    "mechanical_treatment": {
+      "time_min": [5, 20],
+      "standard": "ISO 8501-1 (surface preparation)",
+      "description": "Remove oxides and scale using abrasive methods",
+      "condition": "if oxides/scale are present"
+    },
+    "machining": {
+      "time_min": [1, 5],
+      "standard": "ISO 3685 (tool life)",
+      "description": "Precision machining for tight tolerance requirements",
+      "condition": "if tight tolerances are required"
+    },
+    "grinding_polishing": {
+      "time_min": [5, 25],
+      "standard": "ISO 16048, ASTM B912 (electropolishing)",
+      "description": "Achieve required surface finish and dimensional accuracy",
+      "condition": "as needed for surface finish"
+    }
+  },
+  "aluminium": {
+    "alkaline_degreasing": {
+      "time_min": [8, 20],
+      "standard": "ASTM B254",
+      "description": "Remove oxides and contaminants using alkaline solutions with inhibitors"
+    },
+    "chemical_etching": {
+      "time_min": [2, 10],
+      "standard": "ASTM B253",
+      "description": "Alkaline (NaOH) etch of aluminium to remove the natural oxide layer and a thin surface layer"
+    },
+    "mechanical_treatment": {
+      "time_min": [3, 15],
+      "standard": "ISO 8501-1",
+      "description": "Surface preparation using non-ferrous tools with mandatory coolant",
+      "note": "Use non-ferrous tools with coolant"
+    },
+    "grinding_polishing": {
+      "time_min": [3, 15],
+      "standard": "ISO 16048, ASTM B209",
+      "description": "Final surface finishing using non-ferrous tools with coolant",
+      "note": "Use non-ferrous tools with mandatory coolant"
+    }
+  }
+}

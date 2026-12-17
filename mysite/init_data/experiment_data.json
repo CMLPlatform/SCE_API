@@ -1,0 +1,91 @@
+[
+  {
+    "experimentId": 1,
+    "weldLength": 1300,
+    "weldSpeed": 100,
+    "country": "NL",
+    "laserPowerkW": 5,
+    "consumables": [
+      {
+        "name": "Argon",
+        "flowRate": 1,
+        "unit": "L/min",
+        "transport_mode": "truck",
+        "transport_km": 100
+      },
+      {
+        "name": "Steel wire",
+        "flowRate": 5.5,
+        "unit": "g/h",
+        "transport_mode": "NA",
+        "transport_km": 250
+      }
+    ],
+    "materials": [
+      {
+        "name": "Steel sheets",
+        "weight": 3,
+        "transport_mode": "truck",
+        "transport_km": 200
+      }
+    ],
+    "qualityParameters": [
+      {
+        "name": "Porosity",
+        "value": 0.02,
+        "target": "min"
+      },
+      {
+        "name": "Tensile strength",
+        "value": 450,
+        "target": "max"
+      },
+      {
+        "name": "Weld depth",
+        "value": 3.6,
+        "target": 3.5
+      }
+    ]
+  },
+  {
+    "experimentId": 2,
+    "weldLength": 1300,
+    "weldSpeed": 120,
+    "country": "DE",
+    "laserPowerkW": 6,
+    "consumables": [
+      {
+        "name": "Nitrogen",
+        "flowRate": 0.9,
+        "unit": "m3/h",
+        "transport_mode": "NA",
+        "transport_km": 50
+      }
+    ],
+    "materials": [
+      {
+        "name": "Aluminium sheet",
+        "weight": 2.5,
+        "transport_mode": "NA",
+        "transport_km": 300
+      }
+    ],
+    "qualityParameters": [
+      {
+        "name": "Porosity",
+        "value": 0.03,
+        "target": "min"
+      },
+      {
+        "name": "Tensile strength",
+        "value": 430,
+        "target": "max"
+      },
+      {
+        "name": "Weld depth",
+        "value": 3.4,
+        "target": 3.5
+      }
+    ]
+  }
+]

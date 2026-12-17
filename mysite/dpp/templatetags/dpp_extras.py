@@ -3,7 +3,7 @@ from django import template
 register = template.Library()
 
 # Used for rendering a dict recursively
-@register.inclusion_tag('partials/nested_dict.html')
+@register.inclusion_tag('dpp/partials/nested_dict.html')
 def render_dict(data):
     return {'data': data}
 
@@ -63,3 +63,11 @@ def nav_active(context, *prefixes):
     match = getattr(request, "resolver_match", None)
     name = match.url_name if match and match.url_name else ""
     return "active" if any(name.startswith(p) for p in prefixes) else ""
+
+@register.filter
+def sigfig(value, digits=4):
+    """Format a number with `digits` significant figures (scientific notation for very large/small values)."""
+    try:
+        return f"{float(value):.{int(digits)}g}"
+    except (TypeError, ValueError):
+        return value

@@ -7,7 +7,7 @@
 <nav aria-label="breadcrumb">
   <ol class="breadcrumb">
     <li class="breadcrumb-item"><a href="{% url 'dpp:productionline_list' %}">Production lines</a></li>
-    <li class="breadcrumb-item"><a href="{% url 'dpp:production_line_detail' object.production_line.pk %}">{{ object.production_line.name }}</a></li>
+    <li class="breadcrumb-item"><a href="{% url 'dpp:productionline_detail' object.production_line.pk %}">{{ object.production_line.name }}</a></li>
     <li class="breadcrumb-item active" aria-current="page">Publish DPP</li>
   </ol>
 </nav>
@@ -34,7 +34,7 @@
 
 {% block detail_body %}
 {% if object.error_message %}
-<div class="alert alert-danger d-flex gap-2" role="alert"><i class="bi bi-x-circle" aria-hidden="true"></i><div>{{ object.error_message }}{% if object.status == 0 and object.production_line.final_product %} <a class="alert-link" href="{% url 'dpp:product_detail' object.production_line.final_product.pk %}">Open the final product to add the missing data</a>.{% endif %}</div></div>
+<div class="alert alert-danger d-flex gap-2" role="alert"><i class="bi bi-x-circle" aria-hidden="true"></i><div>{{ object.error_message }}{% if object.status == 0 and object.production_line.final_product %} <a class="alert-link" href="{% url 'dpp:productmodel_detail' object.production_line.final_product.pk %}">Open the final product to add the missing data</a>.{% endif %}</div></div>
 {% endif %}
 
 <div class="row g-4">
@@ -66,7 +66,10 @@
         <form method="post" class="m-0">
           {% csrf_token %}
           <input type="hidden" name="action" value="run_all">
-          <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-play-fill" aria-hidden="true"></i>Run all steps</button>
+          <button type="submit" class="btn btn-sm btn-primary">
+            <i class="bi bi-play-fill" aria-hidden="true"></i>
+            Run all steps
+          </button>
         </form>
       </div>
       <ul class="list-group list-group-flush step-list">
@@ -82,32 +85,89 @@
             {% csrf_token %}
             <input type="hidden" name="action" value="rerun_step">
             <input type="hidden" name="step" value="{{ step.number }}">
-            <button type="submit" class="btn btn-sm btn-link">Run from here</button>
+            <button type="submit" class="btn btn-sm btn-link text-nowrap">
+              <i class="bi bi-play" aria-hidden="true"></i>
+              Run from here
+            </button>
           </form>
           {% endif %}
           {% if step.number == 3 and object.status >= 3 %}
-          <form method="post" class="m-0">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="add_subcomponents">
-            <button type="submit" class="btn btn-sm btn-link">Add subcomponents</button>
-          </form>
+          <button type="button" class="btn btn-sm btn-link text-nowrap" data-bs-toggle="collapse" data-bs-target="#step3-results" aria-expanded="false" aria-controls="step3-results">
+            <i class="bi bi-table" aria-hidden="true"></i>
+            Show results
+          </button>
+          <div class="collapse w-100" id="step3-results">
+            <div class="row g-3 pt-2">
+              <div class="col-md-6">
+                <h2 class="h6">Reported substances</h2>
+                <div class="table-responsive">
+                  <table class="table table-sce table-sm mb-0">
+                    <thead><tr><th scope="col">Material</th><th scope="col" class="text-end">Fraction</th></tr></thead>
+                    <tbody>
+                      {% for row in concentrations %}
+                      <tr>
+                        <td>{{ row.material }}</td>
+                        <td class="text-end">{{ row.fraction|sigfig:3 }}</td>
+                      </tr>
+                      {% empty %}
+                      <tr><td colspan="2" class="table-empty">No substances of concern or packaging found.</td></tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <div class="col-md-6">
+                <h2 class="h6">Components</h2>
+                <div class="table-responsive">
+                  <table class="table table-sce table-sm mb-0">
+                    <thead><tr><th scope="col">Component</th><th scope="col" class="text-end">Amount</th><th scope="col"><span class="visually-hidden">Action</span></th></tr></thead>
+                    <tbody>
+                      {% for row in components %}
+                      <tr>
+                        <td>{{ row.component }}</td>
+                        <td class="text-end">{{ row.amount }}</td>
+                        <td class="row-actions">
+                          {% if row.has_subcomponents %}
+                          <form method="post" class="m-0">
+                            {% csrf_token %}
+                            <input type="hidden" name="action" value="add_subcomponents">
+                            <input type="hidden" name="component" value="{{ row.pk }}">
+                            <button type="submit" class="btn btn-sm btn-link p-0 text-nowrap">Add subcomponents</button>
+                          </form>
+                          {% endif %}
+                        </td>
+                      </tr>
+                      {% empty %}
+                      <tr><td colspan="3" class="table-empty">No components found.</td></tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
           {% endif %}
         </li>
         {% endfor %}
       </ul>
     </div>
 
+    <section class="mb-4" aria-labelledby="transport-heading">
+      <h2 class="h6" id="transport-heading">Transport</h2>
+      {% include "dpp/partials/transport_table.html" with production_line=object.production_line %}
+    </section>
+
     <div class="card">
       <div class="card-header">LCA results</div>
       <div class="table-responsive">
         <table class="table table-sce mb-0">
-          <thead><tr><th scope="col">Assessment date</th><th scope="col">Assessed by</th><th scope="col">Action</th></tr></thead>
+          <thead><tr><th scope="col">Indicator</th><th scope="col" class="text-end">Impact</th><th scope="col">Unit</th></tr></thead>
           <tbody>
-            {% for result in lca_results %}
+            {% for score in lca_scores %}
             <tr>
-              <td>{{ result.assessment_date }}</td>
-              <td>{{ result.assessed_by|default:"—" }}</td>
-              <td class="row-actions"><a href="{% url 'dpp:sustainabilityevaluation_detail' result.pk %}">See results</a></td>
+              <td>{{ score.impact_indicator.method }}</td>
+              <td class="text-end">{{ score.impact_value|sigfig }}</td>
+              <td>{{ score.impact_indicator.unit }}</td>
             </tr>
             {% empty %}
             <tr><td colspan="3" class="table-empty">No LCA results yet. They appear after step 5.</td></tr>
@@ -115,6 +175,11 @@
           </tbody>
         </table>
       </div>
+      {% if lca_study %}
+      <div class="card-body small text-muted">
+        <a href="{% url 'dpp:sustainabilityevaluation_detail' lca_study.pk %}">Assessed{% if lca_study.assessed_by %} by {{ lca_study.assessed_by }}{% endif %} on {{ lca_study.assessment_date }}</a>
+      </div>
+      {% endif %}
     </div>
   </div>
 

@@ -1,13 +1,14 @@
 {% extends "base.html" %}
-{% load dss_tags %}
-{% block title %}Step 3: Weights and thresholds{% endblock %}
+{% load dss_tags static %}
+{% block title %}Step 5.2: Weights and thresholds{% endblock %}
+
 
 {% block content %}
 <div style="max-width: 880px">
   {% if weight_range %}
-  {% include "partials/wizard_header.html" with step=3 progress=75 title="Weights and thresholds" hint="Give each weight as a range, e.g. 0.2, 0.8. All values must be positive." %}
+  {% include "partials/mcda_header.html" with part=2 title="Weights and thresholds" hint="Give each weight as a range, e.g. 0.2, 0.8. All values must be positive." %}
   {% else %}
-  {% include "partials/wizard_header.html" with step=3 progress=75 title="Weights and thresholds" hint="Give each weight as a single value, e.g. 0.5. All values must be positive." %}
+  {% include "partials/mcda_header.html" with part=2 title="Weights and thresholds" hint="Give each weight as a single value, e.g. 0.5. All values must be positive." %}
   {% endif %}
   {% include "partials/session_chips.html" %}
 
@@ -15,6 +16,50 @@
     {% csrf_token %}
     {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
 
+    {% if session.scenario != "random" and ui_steps %}
+      {# UI sessions: importance as 1-5 blocks, normalised to 100% #}
+      {% if session.weight_mode in "group,hierarchical" %}
+      {% include "partials/section_header.html" with title="Importance of the groups" hint="Click a block: 1 = least, 5 = most important. The bar shows the resulting weights." %}
+      <div class="importance-section card card-body mb-4" data-range="{{ weight_range|yesno:'true,false' }}">
+        <div class="importance-bar mb-3" aria-hidden="true"></div>
+        <div class="row g-3">
+          {% for group in groups %}
+          {% with fname="group_weight_"|add:group %}
+          <div class="col-sm-6">{% include "partials/importance_field.html" with field=form|get_field:fname label=group|capfirst range=weight_range %}</div>
+          {% endwith %}
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+      {% if session.weight_mode == "hierarchical" %}
+      {% include "partials/section_header.html" with title="Importance within each group" hint="The weights of the criteria in a group add up to 100%." %}
+      {% for group in groups %}
+      <div class="importance-section card card-body mb-3" data-range="{{ weight_range|yesno:'true,false' }}">
+        <h3 class="fs-6 mb-2">{{ group|capfirst }}</h3>
+        <div class="importance-bar mb-3" aria-hidden="true"></div>
+        <div class="row g-3">
+          {% for criterion in criteria_by_group|get_item:group %}
+          {% with fname="local_weight_"|add:criterion %}
+          <div class="col-sm-6">{% include "partials/importance_field.html" with field=form|get_field:fname label=criterion range=weight_range %}</div>
+          {% endwith %}
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+      {% elif session.weight_mode == "flat" %}
+      {% include "partials/section_header.html" with title="Importance of the criteria" hint="Click a block: 1 = least, 5 = most important. The bar shows the resulting weights." %}
+      <div class="importance-section card card-body mb-4" data-range="{{ weight_range|yesno:'true,false' }}">
+        <div class="importance-bar mb-3" aria-hidden="true"></div>
+        <div class="row g-3">
+          {% for criterion in criteria %}
+          {% with fname="local_weight_"|add:criterion %}
+          <div class="col-sm-6">{% include "partials/importance_field.html" with field=form|get_field:fname label=criterion range=weight_range %}</div>
+          {% endwith %}
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+    {% else %}
     {% if session.scenario != "random" %}
       {# Group weights: when weight_mode is group or hierarchical #}
       {% if session.weight_mode in "group,hierarchical" %}
@@ -45,6 +90,8 @@
       {% endif %}
     {% endif %}
 
+    {% endif %}
+
     {# Thresholds: for PROMETHEE and PROMETHEE-like #}
     {% if session.method != "simple" %}
     {% include "partials/section_header.html" with title="Thresholds" hint=threshold_hint %}
@@ -65,10 +112,13 @@
             <tr>
               <th scope="row" class="fw-normal"><label for="{{ field.id_for_label }}">{{ criterion }}</label></th>
               <td>
-                <input type="text" id="{{ field.id_for_label }}" name="{{ field.html_name }}" value="{{ field.value|default:'' }}"
-                       placeholder="{% if session.method == 'promethee' %}e.g. 0.1, 0.3{% else %}e.g. 0.5{% endif %}"
-                       class="form-control{% if field.errors %} is-invalid{% endif %}">
-                {% if field.errors %}<div class="invalid-feedback">{{ field.errors|join:", " }}</div>{% endif %}
+                <div class="input-group{% if field.errors %} has-validation{% endif %}">
+                  <input type="text" id="{{ field.id_for_label }}" name="{{ field.html_name }}" value="{{ field.value|default:'' }}"
+                         placeholder="{% if session.method == 'promethee' %}e.g. 20-80{% else %}e.g. 50{% endif %}"
+                         class="form-control{% if field.errors %} is-invalid{% endif %}">
+                  <span class="input-group-text">%</span>
+                  {% if field.errors %}<div class="invalid-feedback">{{ field.errors|join:", " }}</div>{% endif %}
+                </div>
               </td>
               <td class="text-end">
                 {% if target == "max" %}<span class="badge rounded-pill text-bg-success">max</span>
@@ -87,7 +137,7 @@
 
     {# Veto thresholds: when veto_type is not "no" #}
     {% if session.veto_type != "no" %}
-    {% include "partials/section_header.html" with title="Veto thresholds" hint="Largest disadvantage you accept on each KPI." %}
+    {% include "partials/section_header.html" with title="Veto thresholds" hint="Largest disadvantage you accept on each KPI, as % of the better value in each comparison (for KPIs with a target value: % of the target)." %}
     <div class="table-card mb-4">
       <div class="table-responsive">
         <table class="table table-sce">
@@ -99,9 +149,12 @@
             <tr>
               <th scope="row" class="fw-normal"><label for="{{ field.id_for_label }}">{{ criterion }}</label></th>
               <td>
-                <input type="number" id="{{ field.id_for_label }}" name="{{ field.html_name }}" value="{{ field.value|default:'' }}" min="0" step="any" placeholder="0.0"
-                       class="form-control{% if field.errors %} is-invalid{% endif %}">
-                {% if field.errors %}<div class="invalid-feedback">{{ field.errors|join:", " }}</div>{% endif %}
+                <div class="input-group{% if field.errors %} has-validation{% endif %}">
+                  <input type="number" id="{{ field.id_for_label }}" name="{{ field.html_name }}" value="{{ field.value|default:'' }}" min="0" max="1000" step="any" placeholder="e.g. 20"
+                         class="form-control{% if field.errors %} is-invalid{% endif %}">
+                  <span class="input-group-text">%</span>
+                  {% if field.errors %}<div class="invalid-feedback">{{ field.errors|join:", " }}</div>{% endif %}
+                </div>
               </td>
             </tr>
             {% endwith %}
@@ -125,8 +178,11 @@
     {% endif %}
     {% endif %}
 
-    {% url 'wizard' token=session.token step=1 as back_url %}
     {% include "partials/wizard_nav.html" with back_url=back_url %}
   </form>
 </div>
+{% endblock %}
+
+{% block extra_js_end %}
+{% if ui_steps %}<script src="{% static 'importance.js' %}"></script>{% endif %}
 {% endblock %}

@@ -1,0 +1,41 @@
+{
+  "_info": "Background (Brightway) processes for the inputs of DSS supply chains, used by dss.lca.link_background_processes. One block per database; the first installed database whose biosphere the selected impact methods count is used (see dpp.lca.select_methods). Keys are input product names or fnmatch patterns. A spec gives 'name' (exact activity name) or 'code', and optionally 'locations' (tried in order; {country} = facility country) and 'reference product'. If the input unit differs from the activity unit, 'factor' converts it (activity units per input unit), e.g. a gas density in kg/m3. 'proxy': true marks a stand-in that should be reviewed.",
+  "databases": {
+    "ecoinvent-3.12-cutoff": {
+      "Electricity, low voltage, grid mix *": {"name": "market for electricity, low voltage", "locations": ["{country}", "RER", "Europe without Switzerland", "GLO"]},
+      "Argon": {"name": "market for argon, liquid", "locations": ["RER", "RoW"], "factor": 1.784, "comment": "Density of argon gas at 0 °C, 1 atm (kg/m3)"},
+      "Nitrogen": {"name": "market for nitrogen, liquid", "locations": ["RER", "RoW"], "factor": 1.251, "comment": "Density of nitrogen gas at 0 °C, 1 atm (kg/m3)"},
+      "Helium": {"name": "market for helium", "locations": ["GLO"], "factor": 0.1786, "comment": "Density of helium gas at 0 °C, 1 atm (kg/m3)"},
+      "Aluminium, virgin": {"name": "market for aluminium, primary, ingot", "locations": ["IAI Area, Western and Central Europe", "RoW"]},
+      "Aluminium alloy, cast": {"name": "market for aluminium, cast alloy", "locations": ["GLO"]},
+      "Aluminium alloy, wrought": {"name": "market for aluminium, wrought alloy", "locations": ["GLO"]},
+      "Aluminium filler wire": {"name": "market for aluminium alloy, AlMg3", "locations": ["GLO"], "proxy": true},
+      "Aluminium sheet": {"name": "market for aluminium, wrought alloy", "locations": ["GLO"], "proxy": true, "comment": "Without sheet rolling"},
+      "Chromium steel pipe": {"name": "market for steel, chromium steel 18/8, hot rolled", "locations": ["GLO"], "proxy": true},
+      "Chromium steel sheets": {"name": "market for steel, chromium steel 18/8, hot rolled", "locations": ["GLO"], "proxy": true},
+      "AISI 316 steel plate": {"name": "market for steel, chromium steel 18/8, hot rolled", "locations": ["GLO"], "proxy": true},
+      "Steel, low-alloyed": {"name": "market for steel, low-alloyed", "locations": ["GLO"]},
+      "Steel, low-alloyed, hot rolled": {"name": "market for steel, low-alloyed, hot rolled", "locations": ["GLO"]},
+      "Steel wire": {"name": "market for steel, low-alloyed", "locations": ["GLO"], "proxy": true, "comment": "Without wire drawing"},
+      "Steel sheets": {"name": "market for steel, low-alloyed, hot rolled", "locations": ["GLO"], "proxy": true}
+    },
+    "bafu-2026": {
+      "Electricity, low voltage, grid mix *": {"name": "Electricity, low voltage, at grid", "locations": ["{country}", "ENTSO-E", "RER", "GLO"]},
+      "Argon": {"name": "Argon, liquid, at plant", "locations": ["RER"], "factor": 1.784, "comment": "Density of argon gas at 0 °C, 1 atm (kg/m3)"},
+      "Nitrogen": {"name": "Nitrogen, liquid, at plant", "locations": ["RER"], "factor": 1.251, "comment": "Density of nitrogen gas at 0 °C, 1 atm (kg/m3)"},
+      "Helium": {"name": "Helium, at plant", "locations": ["GLO"], "factor": 0.1786, "comment": "Density of helium gas at 0 °C, 1 atm (kg/m3)"},
+      "Aluminium, virgin": {"name": "Aluminium, primary, at plant", "locations": ["RER"]},
+      "Aluminium alloy, cast": {"name": "Aluminium alloy, AlMg3, at plant", "locations": ["RER"], "proxy": true},
+      "Aluminium alloy, wrought": {"name": "Aluminium alloy, AlMg3, at plant", "locations": ["RER"], "proxy": true},
+      "Aluminium filler wire": {"name": "Aluminium alloy, AlMg3, at plant", "locations": ["RER"], "proxy": true},
+      "Aluminium sheet": {"name": "Aluminium sheet, uncoated", "locations": ["CH"]},
+      "Chromium steel pipe": {"name": "Chromium steel 18/8, at plant", "locations": ["RER"], "proxy": true},
+      "Chromium steel sheets": {"name": "Chromium steel 18/8, at plant", "locations": ["RER"], "proxy": true},
+      "AISI 316 steel plate": {"name": "Chromium steel 18/8, at plant", "locations": ["RER"], "proxy": true},
+      "Steel, low-alloyed": {"name": "Steel, low-alloyed, at plant", "locations": ["RER"]},
+      "Steel, low-alloyed, hot rolled": {"name": "Steel, low-alloyed, at plant", "locations": ["RER"], "proxy": true},
+      "Steel wire": {"name": "Steel, low-alloyed, at plant", "locations": ["RER"], "proxy": true},
+      "Steel sheets": {"name": "Steel, low-alloyed, at plant", "locations": ["RER"], "proxy": true}
+    }
+  }
+}

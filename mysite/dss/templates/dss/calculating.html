@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Step 4: Calculation{% endblock %}
+
+{% block content %}
+<div style="max-width: 760px">
+  {% include "partials/ui_stepper.html" %}
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">Calculate the performance</h1>
+      <p class="page-subtitle">For each alternative: the KPIs, a supply chain model{% if role == "kam" %} and its life cycle assessment{% else %} and its carbon footprint{% endif %}.</p>
+    </div>
+  </div>
+
+  <div id="calc-status" data-url="{% url 'dss_ui:status' token=session.token %}" data-status="{{ session.status }}">
+    {% if session.status == "calculating" and not stalled %}
+    <div class="card mb-4">
+      <div class="card-body">
+        <div class="d-flex align-items-center gap-2 mb-2">
+          <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+          <span id="calc-message" role="status">{{ session.progress.message|default:"Starting" }}</span>
+        </div>
+        <div class="progress" role="progressbar" aria-label="Calculation progress" style="height: 8px">
+          <div class="progress-bar" id="calc-bar" style="width: 0%"></div>
+        </div>
+        <p class="text-secondary small mt-2 mb-0">The first life cycle assessment can take several minutes. You can leave this page and come back later.</p>
+      </div>
+    </div>
+    {% elif session.status == "failed" or stalled %}
+    <div class="alert alert-danger">
+      <strong>{% if stalled %}The calculation stopped unexpectedly.{% else %}The calculation failed.{% endif %}</strong>
+      {% if session.error_message %}<div class="mt-1">{{ session.error_message }}</div>{% endif %}
+    </div>
+    <form method="post" class="d-flex gap-2">
+      {% csrf_token %}
+      <a class="btn btn-outline-secondary" href="{% url 'dss_ui:criteria' token=session.token %}"><i class="bi bi-arrow-left" aria-hidden="true"></i>Change criteria</a>
+      <button type="submit" class="btn btn-primary"><i class="bi bi-arrow-repeat" aria-hidden="true"></i>Try again</button>
+    </form>
+    {% else %}
+    <form method="post" class="d-flex justify-content-between mt-4 pt-3 border-top">
+      {% csrf_token %}
+      <a class="btn btn-outline-secondary" href="{% url 'dss_ui:values' token=session.token %}"><i class="bi bi-arrow-left" aria-hidden="true"></i>Back</a>
+      <button type="submit" class="btn btn-primary">Calculate<i class="bi bi-calculator" aria-hidden="true"></i></button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js_end %}
+<script>
+(function () {
+  const box = document.getElementById("calc-status");
+  if (box.dataset.status !== "calculating" || !document.getElementById("calc-bar")) return;
+  const bar = document.getElementById("calc-bar");
+  const message = document.getElementById("calc-message");
+  async function poll() {
+    try {
+      const response = await fetch(box.dataset.url, {headers: {"Accept": "application/json"}});
+      const data = await response.json();
+      const p = data.progress || {};
+      if (p.total) bar.style.width = `${Math.round(100 * (p.done || 0) / p.total)}%`;
+      if (p.message) message.textContent = p.message;
+      if (data.status === "calculated") { window.location = data.matrix_url; return; }
+      if (data.status !== "calculating" || data.stalled) { window.location.reload(); return; }
+    } catch (e) { /* Network hiccup: try again */ }
+    setTimeout(poll, 2000);
+  }
+  poll();
+})();
+</script>
+{% endblock %}

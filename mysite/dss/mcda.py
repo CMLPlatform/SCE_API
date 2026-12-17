@@ -7,9 +7,10 @@ import pandas as pd
 from typing import Literal, Optional
 
 from . import plot
+from mysite.utils import UncertainValue
 
 # Aliases for reused data structures
-RangeDict = dict[str, float | tuple[float, float]]
+RangeDict = dict[str, UncertainValue]
 Bounds = dict[str, float]
 OrderConstraint = list[tuple[str, str, float]]
 
@@ -18,7 +19,7 @@ class WeightConstraints:
     """
     Class for storing weights and constraints.
     Each criterion and group can have a weight.
-    Weight can be a single value or a range.
+    Weights and their bounds are stored as UncertainValue instances.
     The ordering of groups or criteria can also be specified.
     """
     group: Optional[RangeDict] = None
@@ -43,8 +44,9 @@ class McdaConfig:
     groups: Optional[dict[str, list[str]]] = None
     _weights: Optional[dict[str, float]] = None
 
-    # PROMETHEE parameters
-    thresholds: Optional[RangeDict] = None
+    # PROMETHEE parameters. Thresholds are percentages (0-100) of the
+    # better value in each pairwise comparison: see preference_difference().
+    thresholds: Optional[RangeDict] = None  # q, or (q, p) for promethee
     veto_type: str = "no"
     _use_veto: bool = False
     veto_thresholds: Optional[Bounds] = None
@@ -65,31 +67,21 @@ class McdaConfig:
 # ============================================================
 
 def has_uncertain_performances(df):
-    """
-    Returns True if at least one cell contains
-    an interval instead of a deterministic value.
-    """
-    for col in df.columns:
-        for value in df[col]:
-            if isinstance(value, (tuple, list)):
-                return True
-    return False
+    """Returns True if at least one cell contains an uncertain value."""
+    return any(value.is_uncertain for value in df.to_numpy().flat)
 
 def sample_performance_matrix(df, rng):
     """
-    This function generates one sampled decision matrix.
-    If a performance value is deterministic, it is left unchanged.
-    If a performance value is an interval (lower, upper)
-    then one value is sampled uniformly inside that interval:
-        x ~ Uniform(lower, upper)
+    Generate one decision matrix sample from uncertain performance values.
     """
     sampled_df = df.copy()
     for col in sampled_df.columns:
-        for alt in sampled_df.index:
-            value = sampled_df.loc[alt, col]
-            if isinstance(value, (tuple, list)):
-                lower, upper = value
-                sampled_df.loc[alt, col] = rng.uniform(lower, upper)
+        sampled_df[col] = [
+            rng.uniform(value.min, value.max)
+            if value.is_uncertain
+            else value.min
+            for value in sampled_df[col]
+        ]
     return sampled_df
 
 # ============================================================
@@ -98,37 +90,55 @@ def sample_performance_matrix(df, rng):
 
 def preference_difference(x_a: float, x_b: float, direction: str) -> float:
     """
-    Compute the performance difference between alternatives a and b.
+    Compute the performance difference between alternatives a and b,
+    as a percentage of the better value of the two, so it can be compared
+    directly with the (percentage) thresholds.
     The returned value is positive when alternative a is preferred to
     alternative b on the considered criterion.
 
     For benefit criteria:
         higher values are better, so difference = x_a - x_b
+        relative to |max(x_a, x_b)|
 
     For cost criteria:
         lower values are better, so difference = x_b - x_a
+        relative to |min(x_a, x_b)|
 
     For target criteria:
         closer to target is better, so difference = |x_b - t| - |x_a - t|
+        relative to |t|
+
+    If the reference is 0, max(|x_a|, |x_b|) is used instead.
     """
+    x_a = float(x_a)
+    x_b = float(x_b)
     try:
         target = float(direction)
-        return abs(x_b - target) - abs(x_a - target)
+        difference = abs(x_b - target) - abs(x_a - target)
+        reference = abs(target)
     except ValueError:
         if direction == "max":
-            return x_a - x_b
+            difference = x_a - x_b
+            reference = abs(max(x_a, x_b))
         elif direction == "min":
-            return x_b - x_a
+            difference = x_b - x_a
+            reference = abs(min(x_a, x_b))
         else:
             raise ValueError(f"Unknown direction: {direction}")
+    if reference == 0:
+        reference = max(abs(x_a), abs(x_b))
+        if reference == 0:
+            return 0.0
+    return 100 * difference / reference
 
 
 def promethee_like_preference(d: float, q: float = 0.0) -> float:
     """
     PROMETHEE-like binary preference function.
 
-    If the advantage of a over b is greater than the indifference
-    threshold q, then preference is complete:
+    If the advantage d of a over b is greater than the indifference
+    threshold q (both in %, see preference_difference), then preference
+    is complete:
         P(a,b) = 1
     Otherwise:
         P(a,b) = 0
@@ -143,7 +153,8 @@ def promethee_linear_preference(d: float, q: float, p: float) -> float:
     """
     PROMETHEE linear preference function.
 
-    Parameters:
+    Parameters (all in %):
+        d : advantage of a over b
         q : indifference threshold
         p : preference threshold
 
@@ -169,31 +180,20 @@ def promethee_linear_preference(d: float, q: float, p: float) -> float:
     return (d - q) / (p - q)
 
 
-def veto_is_triggered(
-    a, b, df_current, directions_dict, veto_thresholds_dict
-):
+def veto_is_triggered(a, b, df, directions_dict, veto_thresholds_dict):
     """
     Check whether alternative a is much worse than alternative b
     on at least one criterion with a veto threshold.
+    Veto thresholds are percentages, like the result of preference_difference.
     """
-    for c, v in veto_thresholds_dict.items():
+    for crit, threshold in veto_thresholds_dict.items():
         # disadvantage is the inverse of preference
         disadvantage = -preference_difference(
-            df_current.loc[a, c],
-            df_current.loc[b, c],
-            directions_dict[c]
+            df.loc[a, crit], df.loc[b, crit], directions_dict[crit]
         )
-        if disadvantage > v:
+        if disadvantage > threshold:
             return True
     return False
-
-
-def mean(value: float|int|tuple|list):
-    """If value is an iterable, return the average of all values."""
-    try:
-        return sum(value) / len(value)
-    except (ValueError, TypeError):
-        return value
 
 
 def set_fixed_weights(config: McdaConfig):
@@ -227,13 +227,13 @@ def set_fixed_weights(config: McdaConfig):
         weights = {c: 1 / len(config.criteria) for c in config.criteria}
 
     elif config.weight_mode == "flat":
-        total = sum([mean(wt) for wt in config.constraints.criterion.values()])
+        total = sum(wt.mean for wt in config.constraints.criterion.values())
         for c, wt in config.constraints.criterion.items():
-            weights[c] = mean(wt) / total
+            weights[c] = wt.mean / total
 
     elif config.weight_mode == "group":
         for g, crits in config.groups.items():
-            wg = mean(config.constraints.group[g])
+            wg = config.constraints.group[g].mean
             for c in crits:
                 weights[c] = wg / len(crits)
 
@@ -241,13 +241,13 @@ def set_fixed_weights(config: McdaConfig):
         for g, crits in config.groups.items():
             Wg = config.constraints.group[g]
             total_local = sum(
-                [ mean(v) for v in config.constraints.local[g].values() ]
+                v.mean for v in config.constraints.local[g].values()
             )
             for c in crits:
                 if c not in config.criteria:
                     continue
                 w_local = config.constraints.local[g][c]
-                weights[c] = mean(Wg) * mean(w_local) / total_local
+                weights[c] = Wg.mean * w_local.mean / total_local
 
     config._weights = weights
 
@@ -412,21 +412,15 @@ def get_active_constraints(config: McdaConfig) -> WeightConstraints:
     - specific lower/upper bounds are not activated;
     - only natural simplex bounds 0 <= w <= 1 are used.
     """
-    scenarios = ("random", "bounded", "ordered", "bounded_ordered")
-    if config.scenario not in scenarios:
-        raise ValueError(
-            "scenario must be either "
-            "'random', 'bounded', 'ordered', or 'bounded_ordered'"
-        )
     groups = config.groups or {}
     given = config.constraints or WeightConstraints()
-    use_bounds = config.scenario in ("bounded", "bounded_ordered")
-    use_order = config.scenario in ("ordered", "bounded_ordered")
+    use_bounds = config.scenario.startswith("bounded")
+    use_order = config.scenario.endswith("ordered")
 
     def bounds(names, user_bounds):
         """User bounds where given and active, else the natural bounds 0 <= w <= 1."""
         user_bounds = (user_bounds or {}) if use_bounds else {}
-        return {n: user_bounds.get(n, (0.0, 1.0)) for n in names}
+        return {n: user_bounds.get(n, UncertainValue(0.0, 1.0)) for n in names}
 
     # Build new constraints: never change config.constraints itself
     active = WeightConstraints()
@@ -493,7 +487,7 @@ def sample_weights_dirichlet_constrained(
 
     idx = {x: i for i, x in enumerate(bounds_dict.keys())}
     bounds_arr = np.array(
-        [v if isinstance(v, (tuple, list)) else (v, v) for v in bounds_dict.values()],
+        [(value.min, value.max) for value in bounds_dict.values()],
         dtype=float
     )
     alpha_vec = np.full(len(idx), alpha, dtype=float)
@@ -734,6 +728,10 @@ def promethee_nfs(config: McdaConfig, decision_matrix: pd.DataFrame=None):
         w_j       = criterion weight
         P_j(a,b)  = unicriterion preference of a over b
 
+    d_j(a,b) is the advantage of a over b, as a percentage of the better
+    of the two values (see preference_difference). The thresholds q_j and
+    p_j and the veto thresholds are percentages too.
+
     Two preference models are supported:
 
     1) promethee_like
@@ -780,18 +778,16 @@ def promethee_nfs(config: McdaConfig, decision_matrix: pd.DataFrame=None):
 
             for c in df.columns:
                 d = preference_difference(
-                    df.loc[a, c],
-                    df.loc[b, c],
-                    config.directions[c]
+                    df.loc[a, c], df.loc[b, c], config.directions[c]
                 )
 
                 if method == "simple":
                     pref = int(d > 0)
                 elif method == "promethee_like":
-                    q = config.thresholds[c]
+                    q = config.thresholds[c].mean
                     pref = promethee_like_preference(d, q)
                 elif method == "promethee":
-                    q, p = config.thresholds[c]
+                    q, p = tuple(config.thresholds[c])
                     pref = promethee_linear_preference(d, q, p)
                 else:
                     raise ValueError("method must be either 'promethee_like' or 'promethee'.")
@@ -848,12 +844,10 @@ def deterministic_promethee(config: McdaConfig):
                 if config.method == "simple":
                     pref = int(d > 0)
                 elif config.method == "promethee_like":
-                    q = config.thresholds[c]
+                    q = config.thresholds[c].mean
                     pref = promethee_like_preference(d, q)
                 elif config.method == "promethee":
-                    if isinstance(config.thresholds[c], (float, int)):
-                        print(config.method, c, config.thresholds[c])
-                    q, p = config.thresholds[c]
+                    q, p = tuple(config.thresholds[c])
                     pref = promethee_linear_preference(d, q, p)
                 else:
                     raise ValueError(
@@ -1110,7 +1104,7 @@ def run_smaa(config: McdaConfig, analysis_type="full_smaa"):
     ).sort_values(ascending=False)
 
     w_mean = pd.Series(
-        {c: mean(weight_samples[c]) for c in weight_samples}
+        {c: float(np.mean(weight_samples[c])) for c in weight_samples}
     ).sort_values(ascending=False)
 
     sim_rows = []
@@ -1157,16 +1151,11 @@ def mcda(config: McdaConfig):
     # UNCERTAINTY SETTINGS
     # ============================================================
     
-    # Detect whether the decision matrix contains interval-valued performances.
-    # If at least one cell is a tuple/list, performance uncertainty is activated.
+    # Detect whether the decision matrix contains uncertain performances.
+    # If at least one value is uncertain, performance uncertainty is activated.
     performance_uncertainty = has_uncertain_performances(config.df)
     config._use_veto = (config.veto_type!="no")
     config.criteria = list(config.directions.keys())
-
-    if config.method == "promethee_like":  # Try to fix if thresholds has tuples
-        for c, val in config.thresholds.items():
-            if not isinstance(val, (float, int)):
-                config.thresholds[c] = sum(val)/len(val)
 
     # Select the actual analysis type.
     if config.scenario == "deterministic":
@@ -1207,7 +1196,7 @@ def mcda(config: McdaConfig):
 
     elif analysis_type == "performance_uncertainty":
         results = run_performance_uncertainty(config)
-        plot.performance_uncertainty_figures(results)
+        plots = plot.performance_uncertainty_figures(results)
     
     # ============================================================
     # UNCERTAIN SCENARIO EXECUTION
