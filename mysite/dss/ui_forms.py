@@ -20,19 +20,6 @@ class StationForm(forms.ModelForm):
                   "capex": "CAPEX (€)", "n_operators": "Operators"}
 
 
-def base_material(experiment: Experiment) -> str | None:
-    """'steel' or 'aluminium' (the keys of process_defaults.json),
-    from the experiment's material names; None if unknown or mixed."""
-    found = set()
-    for material in experiment.materials:
-        name = str(material.get("name", "")).lower()
-        if "alumin" in name:
-            found.add("aluminium")
-        if "steel" in name:
-            found.add("steel")
-    return found.pop() if len(found) == 1 else None
-
-
 def process_choices() -> list[tuple[str, str]]:
     """All pre-/post-process names, as (name, label). A process that applies
     to only some base materials says so: "Pickling (steel only)"."""
@@ -201,7 +188,7 @@ class SetupForm(forms.ModelForm):
         # Pre-/post-processes must apply to the experiment's base material
         # (unknown or mixed material: any process is allowed)
         experiment = cleaned.get("experiment")
-        material = base_material(experiment) if experiment else None
+        material = experiment.base_material if experiment else None
         if material:
             applicable = load_process_defaults()[material]
             labels = dict(self.fields["preprocesses"].choices)
@@ -214,7 +201,7 @@ class SetupForm(forms.ModelForm):
 
     def save(self, commit=True):
         setup = super().save(commit=False)
-        material = base_material(setup.experiment)
+        material = setup.experiment.base_material
         for field in ("preprocesses", "postprocesses"):
             setattr(setup, field, [
                 {"name": name, "time": default_process_time(name, material)}

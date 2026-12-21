@@ -217,6 +217,11 @@ REST_FRAMEWORK = {
     },
 }
 
+# LCA: the background database that all life cycle assessments use (with the
+# impact methods that count its emissions): "ecoinvent" (licensed) or "bafu".
+# If it is not installed, the other one is used (with a warning in the log).
+LCA_BACKGROUND = env.str("LCA_BACKGROUND", default="ecoinvent")
+
 # DSS settings
 DSS_RUN_LCA = False  # Always run LCA, also for experiment footprints.
 

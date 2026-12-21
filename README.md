@@ -29,6 +29,8 @@ The same commands run in GitHub Actions on every push.
 # Configuration
 Settings that differ per computer or server (secret key, debug mode, host names, database) are read from environment variables or from a `.env` file in the repository root. Copy `.env.example` to `.env` and fill it in. For local development, setting `DJANGO_DEBUG=True` is enough; on a server, always set `DJANGO_SECRET_KEY` and keep `DJANGO_DEBUG=False`.
 
+`LCA_BACKGROUND` (`ecoinvent`, the default, or `bafu`) chooses the background database of all life cycle assessments: the DPP publishing step and the DSS. Transport, waste treatment and the DSS materials are linked to this database, and the impact methods are chosen to match it. If the chosen database is not installed, the other one is used, with a warning in the log.
+
 ## Access rules
 - The web interface requires login, except the welcome page and published DPPs (`/dpp/final/<uuid>/`).
 - Production lines, and their processes, exchanges, transport entries and publishing steps, are only visible to the user who created the production line (and to staff). Companies, materials, products and background processes are shared between all logged-in users.
@@ -214,7 +216,7 @@ When all five steps are done, a 'Publish' button appears at the top right. It cr
 ### How step 5 calculates the impacts
 Step 5 writes the supply chain of the product to a Brightway database. Then it calculates the impacts with the EF 3.1 (Environmental Footprint 3.1) methods. Each method counts the flows of one biosphere database. A biosphere database is the list of elementary flows: the emissions to the environment and the resources taken from it.
 
-**Choice of the methods.** The Brightway project can hold EF 3.1 methods from more than one source, and each source uses its own biosphere database. Step 5 uses the source that uses the same biosphere database as the installed background database. With the BAFU database, step 5 uses the `sentier` methods and the `ef-3.1-biosphere` database. Step 5 does not calculate the "organics" and "inorganics" sub-indicators. Each indicator has the name of its impact category, for example "Climate change".
+**Choice of the methods.** The Brightway project can hold EF 3.1 methods from more than one source, and each source uses its own biosphere database. Step 5 uses the source that uses the same biosphere database as the background database set by `LCA_BACKGROUND` (see [Configuration](#configuration)). With ecoinvent, step 5 uses the `ecoinvent-3.12` methods. With the BAFU database, step 5 uses the `sentier` methods and the `ef-3.1-biosphere` database. Step 5 does not calculate the "organics" and "inorganics" sub-indicators. Each indicator has the name of its impact category, for example "Climate change".
 
 **Your own emissions.** Step 5 counts the emissions and resources that you add to your [processes](#inputs-and-outputs) as follows:
 1. Step 5 finds the flow in the ecoinvent biosphere database with the same substance name and compartment.
@@ -224,6 +226,8 @@ Step 5 writes the supply chain of the product to a Brightway database. Then it c
 Step 5 stops with a message in these two cases, so that no emission is left out without a warning:
 - **The substance has no match in the biosphere database of the methods.** Choose a different substance or compartment. The mapping is for ecoinvent 3.11, so flows that are new in ecoinvent 3.12 have no match.
 - **The unit cannot be converted to the unit of the flow, for example g to m3.** Change the unit of the substance.
+
+- **The supply chain uses a background database with another biosphere database**, for example a process linked to ecoinvent while `LCA_BACKGROUND` is `bafu`. The emissions of that process would count as 0. Link the process to the configured background database.
 
 Step 5 uses the combined process from step 2. After you add or change an emission, run the steps again from step 2.
 
@@ -467,8 +471,12 @@ Step 4 runs in the background; the page shows its progress. The life cycle asses
   | `model`, `field` | DPP-only: the model and field the value is read from. |
   | `field_type` | DPP-only: the kind of field: `boolean`, `number`, `text`, `link`, `date`, `file`, `data` (JSON) or `count` (number of linked objects). |
 
-- **Background processes**: `mysite/dss/data/background_links.json` links the materials, consumables and electricity of a welding supply chain to Brightway activities, per background database. Add an entry when you use a new material or consumable. Entries marked `"proxy": true` are stand-ins.
-- Pre- and post-processes are not yet linked to background processes, so setups that use them cannot be assessed (see the step 4 error message).
+- **Background processes**: `mysite/dss/data/background_links.json` links the materials, consumables and electricity of a welding supply chain to Brightway activities, per background database. Add an entry when you use a new material or consumable. Entries marked `"proxy": true` are stand-ins. Only the block of the database set by `LCA_BACKGROUND` is used.
+  - **Composites.** An entry with `"inputs"` combines several activities, for example "Steel sheets" = low-alloyed steel + sheet rolling. Step 4 builds it once in the Brightway database `dss-composites-<background database>` and rebuilds it when the entry changes.
+  - **Other databases.** An entry may name its own `"database"`; `{input}` in its name stands for the input name.
+  - **Gases** are converted from m3 to kg at normal conditions (0 °C, 1.01325 bar; DIN 1343). Flow meters that give litres at 15 or 20 °C overestimate the mass by 5–7 %. Cylinder supply is not included.
+  - **Remaining proxies:** AISI 316 uses chromium steel 18/8 (AISI 304, without molybdenum), and the aluminium filler wire uses the AlMg3 alloy without wire drawing. In the BAFU block, cast and wrought aluminium also use AlMg3, and hot-rolled low-alloyed steel uses the steel without hot rolling. Processing losses are not included.
+- **Pre- and post-processes** link to the Brightway database `Pre_and_Post_processes`, as "<process> for steel" or "<process> for aluminium". Each activity is per minute of treatment, so the amount is the treatment time. They need the ecoinvent background, and a product of steel or aluminium. After you change `init_data/prepostprocess_data.pkl`, load it with `python manage.py runscript import_prepost`.
 
 ## API access
 To receive decision support for comparing different laser welding parameters, send a post request to [main-domain.com/dss/experiments/]. The request should contain a list of experiments with the following structure:

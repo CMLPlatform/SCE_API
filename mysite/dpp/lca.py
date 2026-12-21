@@ -47,7 +47,7 @@ RESOURCE_UNITS = [
 EXCLUDED_METHODS = re.compile(r"[,_]\s*(in)?organics$")
 DPP_PROJECT = "L4M-DPP"
 BIOSPHERE = "ecoinvent-3.12-biosphere"
-ECOINVENT = "ecoinvent-3-12-cutoff"
+ECOINVENT = "ecoinvent-3.12-cutoff"
 BONSAI_DB = "BONSAI v2.4.0"
 BAFU_DB = "bafu-2026"
 
@@ -227,21 +227,90 @@ def _method_biosphere(method: tuple) -> str | None:
     except Exception:
         return None
 
+BACKGROUNDS = {"ecoinvent": ECOINVENT, "bafu": BAFU_DB}
+
+
+@functools.lru_cache(maxsize=256)
+def reference_sign(key: tuple) -> int:
+    """-1 if the activity `key` produces a negative amount of its reference
+    product (a waste treatment in ecoinvent), else 1."""
+    production = list(bwd.get_activity(key).production())
+    return -1 if production and production[0]["amount"] < 0 else 1
+
+
+def background_database() -> str:
+    """The background database of all LCAs: settings.LCA_BACKGROUND
+    ("ecoinvent" or "bafu"), or the other one if that is not installed."""
+    wanted = getattr(settings, "LCA_BACKGROUND", "ecoinvent")
+    if wanted not in BACKGROUNDS:
+        raise ValueError(f"LCA_BACKGROUND must be one of {', '.join(BACKGROUNDS)}, not {wanted!r}.")
+    name = BACKGROUNDS[wanted]
+    if name in bwd.databases:
+        return name
+    for other in BACKGROUNDS.values():
+        if other in bwd.databases:
+            logger.warning(f"Background database {name!r} is not installed: using {other!r}.")
+            return other
+    return name  # Not installed either: setup_project imports bafu
+
+
+def database_biospheres(db_name: str) -> dict[str, list[str]]:
+    """{biosphere database: [databases that depend on it]} for `db_name`
+    and all databases it depends on, directly or indirectly."""
+    found, seen, todo = {}, set(), [db_name]
+    while todo:
+        db = todo.pop()
+        if db in seen or db not in bwd.databases:
+            continue
+        seen.add(db)
+        for dep in bwd.databases[db].get("depends", []):
+            if "biosphere" in dep:
+                found.setdefault(dep, []).append(db)
+            else:
+                todo.append(dep)
+    return found
+
+
+def check_biosphere(db_names, method: tuple) -> None:
+    """Raise DppDataError if a database in `db_names` (or one they depend on)
+    reports emissions in another biosphere than the one `method` uses: the
+    method would count them as zero."""
+    method_biosphere = _method_biosphere(method)
+    if method_biosphere is None:
+        return
+    other = {}
+    for db_name in db_names:
+        for biosphere, users in database_biospheres(db_name).items():
+            if biosphere != method_biosphere:
+                other.setdefault(biosphere, set()).update(users)
+    if other:
+        detail = "; ".join(f"{', '.join(sorted(users))} (uses {bio})" for bio, users in other.items())
+        raise DppDataError(
+            f"The supply chain uses background data that the impact methods cannot count "
+            f"(they use {method_biosphere}): {detail}. Link these processes to "
+            f"{background_database()} (setting LCA_BACKGROUND)."
+        )
+
+
 def select_methods(family: str) -> list[tuple]:
     """The Brightway methods of `family` to calculate, sorted, from one source only.
 
     A project can hold the same family from more than one source, for example
     ('ecoinvent-3.12', 'EF v3.1', ...) and ('sentier', 'EF v3.1', ...). Each source
-    uses its own biosphere database. We use the source whose biosphere the installed
-    background databases use, so that their emissions are counted.
+    uses its own biosphere database. We use the source whose biosphere the
+    background database (setting LCA_BACKGROUND) uses, so that its emissions count.
     """
     sources = {}
     for m in bwd.methods:
         if family in m and not EXCLUDED_METHODS.search(indicator_name(m, family)):
             sources.setdefault(m[:m.index(family)], []).append(m)
     if len(sources) > 1:
-        used = {dep for db in installed_databases() for dep in bwd.databases[db].get('depends', [])}
+        background = background_database()
+        used = set(database_biospheres(background))
         matching = [s for s, ms in sources.items() if _method_biosphere(ms[0]) in used]
+        if not matching:  # Background not installed: any source whose biosphere is used
+            used = {dep for db in installed_databases() for dep in bwd.databases[db].get('depends', [])}
+            matching = [s for s, ms in sources.items() if _method_biosphere(ms[0]) in used]
         chosen = matching[0] if matching else sorted(sources)[0]
         logger.debug(f"{family}: using the methods of {chosen or 'no source'}, of {list(sources)}.")
         return sorted(sources[chosen])
@@ -480,14 +549,15 @@ def make_transport_exchange(transports, product, amount):
         mass = 1
 
     # Calculate transport distance (t-km) or price (MEuro)
-    if ECOINVENT in bwd.databases:
+    background = background_database()
+    if background == ECOINVENT and ECOINVENT in bwd.databases:
         exchange = {
             "input": (ECOINVENT, ecoinvent_codes[transport.mode]),
             "amount": mass / 1000 * amount * transport.distance,
             "type": "technosphere",
             "unit": 'ton kilometer',
         }
-    elif BAFU_DB in bwd.databases:
+    elif background == BAFU_DB and BAFU_DB in bwd.databases:
         if bafu_codes[transport.mode] == 'missing':
             raise DppDataError(
                 f"The BAFU database has no process for transport by "
@@ -642,7 +712,16 @@ def find_waste_treatment(db_name, waste_product):
     treatment = find_bg_activity(
         db, f"treatment of {waste_name}", ("treatment", waste_name)
     )
-    if treatment is None or isinstance(treatment, list):
+    if (treatment is None or isinstance(treatment, list)) and db_name == ECOINVENT:
+        # Exact name and reference product: the same name also has variants
+        # "without energy recovery", and by-product activities (heat, electricity)
+        treatment = next((
+            act for act in db
+            if act["name"] == "treatment of municipal solid waste, municipal incineration"
+            and act["location"] == "RoW"
+            and act.get("reference product") == "municipal solid waste"
+        ), None)
+    elif treatment is None or isinstance(treatment, list):
         treatment = find_bg_activity(
             db,
             "Disposal, municipal solid waste, 22.9% water, to municipal incineration",
@@ -743,13 +822,17 @@ def create_background_processes(act_data: dict):
 def _assign_waste_treatment_markets(processes):
     """Link each waste treatment market that is not linked yet to a matching
     treatment activity in background.
-    Markets where the user specified a database and code are not changed."""
+    Markets linked to another database than the background databases (by the
+    user) are not changed; those linked to the other background database (see
+    LCA_BACKGROUND) are linked again."""
     waste_markets = []
     for process in processes:
         if not isinstance(process, BackgroundProcess):
             continue
-        if process.database and process.db_code:
-            continue  # Already linked
+        if process.database and process.db_code and not (
+            process.database in BACKGROUNDS.values() and process.database != background_database()
+        ):
+            continue  # Already linked (by the user, or to the current background)
         # A background process with a waste input is a treatment market. The waste
         # may be generated ('waste X') or any product that the user added as waste.
         waste_input = process.prod_exchanges.filter(
@@ -760,12 +843,13 @@ def _assign_waste_treatment_markets(processes):
 
     if not waste_markets:
         return
-    if BAFU_DB not in bwd.databases:
-        raise LookupError(f"Brightway database {BAFU_DB!r} is not available.")
+    background = background_database()
+    if background not in bwd.databases:
+        raise LookupError(f"Brightway database {background!r} is not available.")
 
     for market, waste_product in waste_markets:
-        treatment = find_waste_treatment(BAFU_DB, waste_product)
-        market.database = BAFU_DB
+        treatment = find_waste_treatment(background, waste_product)
+        market.database = background
         market.db_code = treatment.key[1]
         market.save(update_fields=["database", "db_code"])
 
@@ -852,11 +936,16 @@ def convert_dpp_to_brightway(processes: list, db_name: str, target_biosphere: st
             if source_process not in processes:
                 continue  # Cutoff in case max_depth was used.
             sign = 1 if exc.direction == 'in' else -1
+            key = background_key(source_process)
             if exc.type == "waste":
                 sign *= -1
+                if key is not None:
+                    # Treatments that follow the waste convention (ecoinvent)
+                    # produce -1 unit of waste: supply them a negative amount
+                    sign *= reference_sign(key)
             exchanges.append({
                 # look up background database by inspecting source_process
-                "input": background_key(source_process) or (db_name, source_process.pk),
+                "input": key or (db_name, source_process.pk),
                 "amount": sign * exc.amount,
                 "type": "technosphere",
                 "unit": exc.product.model.unit,
@@ -953,6 +1042,7 @@ def lca_calculations(activity, family: str = 'EF v3.1', methods_filter=None):
     if not methods:
         logger.warning(f"No {family} methods available.")
         raise RuntimeError(f"No {family} methods available.")
+    check_biosphere([activity.key[0]], methods[0])
     # Calculate LCA results
     try:
         lca = activity.lca(methods[0])

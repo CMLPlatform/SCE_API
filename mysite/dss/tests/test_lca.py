@@ -81,12 +81,12 @@ class TestBuildSupplyChain(TestCase):
             )
         }
 
-        ranged = exchanges["alkaline_degreasing service"]
+        ranged = exchanges["alkaline_degreasing for steel"]
         self.assertEqual(ranged.amount, 15)
         self.assertEqual(ranged.uncertainty_type, "interval")
         self.assertEqual(ranged.minimum, 10)
         self.assertEqual(ranged.maximum, 20)
-        certain = exchanges["pickling service"]
+        certain = exchanges["pickling for steel"]
         self.assertEqual(certain.amount, 5)
         self.assertEqual(certain.uncertainty_type, "none")
         self.assertIsNone(certain.minimum)

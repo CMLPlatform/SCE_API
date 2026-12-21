@@ -27,6 +27,20 @@ def _as_uncertain(value) -> UncertainValue:
     return UncertainValue(value)
 
 
+def base_material(materials) -> str | None:
+    """'steel' or 'aluminium' (the keys of process_defaults.json, and the
+    materials of the pre-/post-process LCA data), from material names
+    ([{"name": ...}, ...]); None if unknown or mixed."""
+    found = set()
+    for material in materials:
+        name = str(material.get("name", "")).lower()
+        if "alumin" in name:
+            found.add("aluminium")
+        if "steel" in name:
+            found.add("steel")
+    return found.pop() if len(found) == 1 else None
+
+
 class Experiment(models.Model):
     """A laser welding trial: weld parameters and resulting quality."""
     experiment_id  = models.IntegerField(help_text="User-defined experiment number", unique=True, primary_key=True)
@@ -58,6 +72,10 @@ class Experiment(models.Model):
         and the same materials (weights ignored)."""
         names = sorted(str(m.get("name", "")) for m in self.materials)
         return (self.weld_length, tuple(names))
+
+    @property
+    def base_material(self) -> str | None:
+        return base_material(self.materials)
 
 
 class WeldStation(models.Model):

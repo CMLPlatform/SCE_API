@@ -8,6 +8,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import ProtectedError, RestrictedError
+from django.utils.text import slugify
 
 from dpp import lca as dpp_lca
 from dpp.models import (
@@ -23,6 +24,8 @@ from dpp.models import (
     get_unknown_company,
 )
 from mysite.utils import UncertainValue
+
+from .models import base_material
 
 
 def add_input(
@@ -157,12 +160,15 @@ def build_supply_chain(exp: dict, created_by: User | None = None, name_prefix: s
         "ener",
     )
 
-    # Connect to pre-/post-processes
+    # Connect to pre-/post-processes. Their LCA data (Brightway database
+    # Pre_and_Post_processes) is per minute and per base material:
+    # "<process> for <steel|aluminium>". Unknown material: no LCA data.
+    material = base_material(exp["materials"])
     for step in (*exp.get("preprocesses", ()), *exp.get("postprocesses", ())):
         add_input(
             process,
             line,
-            f"{step['name']} service",
+            f"{step['name']} for {material}" if material else f"{step['name']} service",
             "min",
             step["time"],
             "serv",
@@ -174,8 +180,8 @@ def build_supply_chain(exp: dict, created_by: User | None = None, name_prefix: s
 # -----------------------------------
 # LCA of a welding supply chain
 # -----------------------------------
-# Brightway is imported inside the functions: importing it is slow, and the
-# API views that only build supply chains do not need it.
+# This module imports Brightway, which takes many seconds: import it inside
+# the functions that need it (views, tasks), not at the top of other modules.
 
 LINKS_PATH = Path(__file__).resolve().parent / "data" / "background_links.json"
 GWP_METHOD = "climate change"
@@ -188,21 +194,18 @@ def load_background_links() -> dict:
 
 
 def select_background_database(databases) -> str:
-    """The first of `databases` that is installed and whose biosphere the
-    selected impact methods use (else their emissions would count as zero).
+    """The background database of the LCAs (setting LCA_BACKGROUND, see
+    dpp.lca.background_database), if `databases` has links for it.
     Brightway's project must be set."""
-
-    installed = [db for db in databases if db in bwd.databases]
-    if not installed:
+    db_name = dpp_lca.background_database()
+    if db_name not in bwd.databases:
+        raise dpp_lca.DppDataError(f"The background database {db_name!r} is not installed.")
+    if db_name not in databases:
         raise dpp_lca.DppDataError(
-            f"None of the background databases in {LINKS_PATH.name} is installed: "
-            f"{', '.join(databases)}."
+            f"{LINKS_PATH.name} has no links for the background database {db_name!r}. "
+            f"Add a block for it, or set LCA_BACKGROUND to one of: {', '.join(databases)}."
         )
-    biosphere = dpp_lca._method_biosphere(gwp_method())
-    for db in installed:
-        if biosphere in bwd.databases[db].get("depends", []):
-            return db
-    return installed[0]
+    return db_name
 
 
 # Brightway unit names to the unit names of dpp products
@@ -246,13 +249,17 @@ def _activities_named(db_name: str, name: str) -> list:
     return _ACTIVITY_INDEX[db_name].get(name.lower(), [])
 
 
-def _find_activity(db_name: str, spec: dict, country: str):
+def _find_activity(db_name: str, spec: dict, country: str, input_name: str = ""):
     """The Brightway activity for a link spec: by code, or by exact name
     (case-insensitive) in the first location of spec["locations"] that has it.
-    "{country}" in a location is replaced by the facility country."""
+    "{country}" in a location is replaced by the facility country, "{input}"
+    in the name by the input name. spec["database"] overrides `db_name`."""
+    db_name = spec.get("database", db_name)
+    if db_name not in bwd.databases:
+        return None
     if spec.get("code"):
         return bwd.Database(db_name).get(spec["code"])
-    candidates = _activities_named(db_name, spec["name"])
+    candidates = _activities_named(db_name, spec["name"].replace("{input}", input_name))
     if spec.get("reference product"):
         product = spec["reference product"].lower()
         candidates = [a for a in candidates if a.get("reference product", "").lower() == product]
@@ -262,6 +269,55 @@ def _find_activity(db_name: str, spec: dict, country: str):
         if found:
             return found[0]
     return None
+
+
+def _composite_activity(db_name: str, name: str, spec: dict, country: str):
+    """A Brightway activity that combines background activities, e.g. a
+    material and its processing: spec["inputs"] = [{name, locations, factor
+    (amount per unit, default 1)}, ...]. Made once in the database
+    "dss-composites-<db_name>", and made again when the spec changes.
+    None if an input is not found."""
+    inputs = []
+    for part in spec["inputs"]:
+        activity = _find_activity(db_name, part, country, name)
+        if activity is None:
+            return None
+        inputs.append((activity, float(part.get("factor", 1))))
+    comp_db = f"dss-composites-{db_name}"
+    database = bwd.Database(comp_db)
+    if comp_db not in bwd.databases:
+        database.register()
+    code = slugify(f"{name} {country}")
+    recipe = json.dumps([[list(act.key), factor] for act, factor in inputs])
+    try:
+        existing = database.get(code)
+    except Exception:  # bw2data raises UnknownObject
+        existing = None
+    if existing is not None:
+        if existing.get("recipe") == recipe:
+            return existing
+        existing.delete()
+    unit = spec.get("unit") or inputs[0][0]["unit"]
+    composite = database.new_activity(
+        code=code, name=name, unit=unit, location=country,
+        recipe=recipe, comment="Made by dss.lca from background_links.json",
+    )
+    composite["reference product"] = name
+    composite.save()
+    composite.new_exchange(input=composite, amount=1, type="production", unit=unit).save()
+    for activity, factor in inputs:
+        composite.new_exchange(input=activity, amount=factor, type="technosphere", unit=activity["unit"]).save()
+    database.process()  # Update "depends", used by dpp.lca.check_biosphere
+    return composite
+
+
+def _dss_supplier(product) -> tuple:
+    """(the BackgroundProcess that makes `product` or None, whether dss.lca made
+    that link). Links made by dss.lca follow the links file and LCA_BACKGROUND."""
+    supplier = BackgroundProcess.objects.filter(
+        pk=getattr(getattr(product, "manufacturing_info", None), "pk", None)
+    ).first()
+    return supplier, supplier is not None and supplier.type == "dss"
 
 
 def link_background_processes(line) -> None:
@@ -282,12 +338,16 @@ def link_background_processes(line) -> None:
     exchanges = ProductExchange.objects.filter(process_id__in=line.bop.values("pk"), direction="in")
     for exchange in exchanges.select_related("product"):
         product = exchange.product
-        if hasattr(product, "manufacturing_info") or hasattr(product, "produced_by"):
-            continue
+        supplier, dss_link = _dss_supplier(product)
+        if not dss_link and (hasattr(product, "manufacturing_info") or hasattr(product, "produced_by")):
+            continue  # Made in the supply chain, or linked by a user
         model = ProductModel.objects.filter(pk=product.pk).first()
         name = model.name if model else str(product)
         spec = _link_spec(name, links)
-        activity = _find_activity(db_name, spec, country) if spec else None
+        if spec and "inputs" in spec:
+            activity = _composite_activity(db_name, name, spec, country)
+        else:
+            activity = _find_activity(db_name, spec, country, name) if spec else None
         if activity is None:
             missing.append(name)
             continue
@@ -304,10 +364,16 @@ def link_background_processes(line) -> None:
             product, _ = ProductModel.objects.get_or_create(name=name, unit=activity_unit)
             _convert_exchange(exchange, product, spec["factor"])
             Transport.objects.filter(production_line=line, product_id=model.pk).update(product=product)
-            if hasattr(product, "manufacturing_info"):
-                continue  # Linked before
-        database = db_name
+            supplier, dss_link = _dss_supplier(product)
+            if not dss_link and hasattr(product, "manufacturing_info"):
+                continue  # Linked by a user
+        database = activity["database"]
         existing = BackgroundProcess.objects.filter(database=database, db_code=activity["code"]).first()
+        if dss_link and existing is None:
+            # An earlier DSS link; the links file (or LCA_BACKGROUND) changed since
+            supplier.name, supplier.database, supplier.db_code = activity["name"][:100], database, activity["code"]
+            supplier.save(update_fields=["name", "database", "db_code"])
+            continue
         if existing is not None:
             exchange.product = existing.functional_flow
             exchange.save(update_fields=["product"])
@@ -321,9 +387,13 @@ def link_background_processes(line) -> None:
                 type="dss", tags="dss background link",
             )
     if missing:
+        hint = ""
+        if any(name.endswith((" for steel", " for aluminium", " service")) for name in missing):
+            hint = (" Pre- and post-processes need the database Pre_and_Post_processes (based on "
+                    "ecoinvent) and a steel or aluminium product.")
         raise dpp_lca.DppDataError(
             "No background process known for: " + ", ".join(sorted(set(missing))) +
-            f". Add them to dss/data/{LINKS_PATH.name}."
+            f" (background database {db_name}). Add them to dss/data/{LINKS_PATH.name}." + hint
         )
 
 

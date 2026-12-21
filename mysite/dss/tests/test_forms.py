@@ -62,8 +62,9 @@ class PercentFieldTests(TestCase):
     def test_single_percentage(self):
         field = PercentField(required=False)
         self.assertEqual(field.clean("5"), 5)
+        self.assertEqual(field.clean("1000"), 1000)   # Up to 10x the best option
         self.assertEqual(field.clean(""), 0)
-        for bad in ("150", "-1"):
+        for bad in ("1001", "-1"):
             with self.assertRaises(forms.ValidationError, msg=bad):
                 field.clean(bad)
 
@@ -73,7 +74,7 @@ class PercentFieldTests(TestCase):
         self.assertEqual(field.clean("3, 15"), (3, 15))
         self.assertEqual(field.clean("0-10"), (0, 10))
         self.assertEqual(field.clean(""), (0, 0))
-        for bad in ("15-3", "5-150", "-3-15", "5", "a-b"):
+        for bad in ("15-3", "5-1001", "-3-15", "5", "a-b"):
             with self.assertRaises(forms.ValidationError, msg=bad):
                 field.clean(bad)
 
@@ -90,7 +91,7 @@ class PercentFieldTests(TestCase):
         form.save(session)
         self.assertEqual(session.thresholds, {"a": (3, 15), "b": (0, 0)})
         self.assertEqual(session.veto_thresholds, {"a": 40, "b": 100})
-        form = WeightsThresholdsForm(session, {"threshold_a": "20-5", "veto_a": "150", "veto_b": "1"})
+        form = WeightsThresholdsForm(session, {"threshold_a": "20-5", "veto_a": "1001", "veto_b": "1"})
         self.assertFalse(form.is_valid())
         self.assertIn("threshold_a", form.errors)
         self.assertIn("veto_a", form.errors)

@@ -277,13 +277,23 @@ class FlowCompositionTests(SupplyChainTestCase):
             conc.fraction, 6 * grams(5) * CONVERSIONS["g"] / (10 * CONVERSIONS["kg"])
         )
 
+    def test_add_concentrations_without_packaging_adds_no_packaging_row(self):
+        add_properties(self.final, weight=10, unit="kg")
+        self.final.add_concentrations()
+        self.assertFalse(Concentration.objects.filter(
+            product=self.final, material__name="Total packaging material"
+        ).exists())
+
     def test_add_concentrations_adds_packaging_row(self):
+        box = make_product("Box")
+        add_properties(box, weight=500, unit="g")
+        add_exchange(self.p2, box, 1, type_="pack")
         add_properties(self.final, weight=10, unit="kg")
         self.final.add_concentrations()
         conc = Concentration.objects.get(
             product=self.final, material__name="Total packaging material"
         )
-        self.assertEqual(conc.fraction, 0)   # no packaging exchanges
+        self.assertAlmostEqual(conc.fraction, 0.5 / 10)
 
 
 class FlowComponentTests(SupplyChainTestCase):

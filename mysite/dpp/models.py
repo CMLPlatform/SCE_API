@@ -481,7 +481,7 @@ class ProductProperties(models.Model):
         package_weight = 0
         for exc in self.product.produced_by.prod_exchanges.filter(type='pack'):
             package = exc.product.properties
-            package_weight += package.weight * CONVERSIONS[package.weight_unit]
+            package_weight += package.weight * CONVERSIONS[package.weight_unit] * exc.amount
         if self.includes_packaging:
             return package_weight / (self.weight - package_weight)
         else:
