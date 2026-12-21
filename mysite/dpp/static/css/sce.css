@@ -249,3 +249,15 @@ body.auth { background: var(--sce-head); }
 .imp-block:focus-visible { outline: 2px solid var(--sce-primary); outline-offset: 1px; }
 .importance-bar { display: flex; height: 1.5rem; border-radius: 6px; overflow: hidden; background: var(--bs-light); }
 .importance-segment { display: flex; align-items: center; justify-content: center; color: #fff; font-size: 0.75rem; font-weight: 500; transition: width 0.2s; }
+
+/* Decision support: performance matrix rows with values to enter (dss performance_table.html) */
+.matrix-editable { cursor: pointer; }
+.matrix-editable:hover > *, .matrix-editable:focus-visible > * { background-color: #F2F6FE; }
+.matrix-editable:focus-visible { outline: 2px solid var(--sce-primary); outline-offset: -2px; }
+.matrix-empty { background-image: repeating-linear-gradient(135deg, transparent 0 6px, #FFF3BF 6px 8px); }
+.matrix-form-row > td { background: #F8F9FA; }
+
+/* Decision support: choices slider (dss choice_slider.html) */
+.slider-choice .form-range { margin-bottom: 0.25rem; }
+.slider-choice-labels button { border: 0; background: none; padding: 0; color: var(--sce-muted); font-size: 0.875rem; }
+.slider-choice-labels button[aria-pressed="true"] { color: var(--sce-primary); font-weight: 500; }

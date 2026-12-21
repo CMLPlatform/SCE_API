@@ -6,10 +6,43 @@
  * by the sum of all levels in the section, so the weights add up to 100%.
  * For bounded weights, the range is lo/S to hi/S, where S is the sum of the
  * midpoints. The values are written into the hidden WeightField inputs.
+ *
+ * Saved weights in the hidden inputs (e.g. the user's previous settings) set
+ * the starting levels: the levels 1-5 whose ratios fit the weights best.
+ * A [data-importance-reset] button sets all levels back to 1.
  */
 (function () {
   const COLOURS = ["#4C6EF5", "#12B886", "#FAB005", "#F76707", "#BE4BDB",
                    "#15AABF", "#82C91E", "#E64980", "#7950F2", "#868E96"];
+
+  // Levels 1-5 with the ratios of `values` (positive numbers): the best of
+  // the scales k = 1..5, where the largest value gets level k.
+  function fitLevels(values) {
+    const max = Math.max(...values);
+    let best = null;
+    for (let k = 1; k <= 5; k++) {
+      const levels = values.map(v => Math.min(5, Math.max(1, Math.round(k * v / max))));
+      const total = levels.reduce((a, b) => a + b, 0);
+      const sum = values.reduce((a, b) => a + b, 0);
+      const error = values.reduce((e, v, i) => e + Math.abs(v / sum - levels[i] / total), 0);
+      if (best === null || error < best.error - 1e-9) best = {levels, error};
+    }
+    return best.levels;
+  }
+
+  // The saved weights of a section's items as [{single} | {lo, hi}], or null
+  // when an item has no (valid) weight.
+  function savedWeights(items, range) {
+    const weights = items.map(item => {
+      const parts = item.input.value.split(",").map(p => parseFloat(p));
+      if (!item.input.value.trim() || parts.some(p => !(p > 0))) return null;
+      if (range) return {lo: parts[0], hi: parts.length > 1 ? parts[1] : parts[0]};
+      return {single: parts.length > 1 ? (parts[0] + parts[1]) / 2 : parts[0]};
+    });
+    return weights.includes(null) ? null : weights;
+  }
+
+  const resets = [];
 
   function setupSection(section) {
     const range = section.dataset.range === "true";
@@ -74,8 +107,30 @@
         }));
       }
     }
+    // Start from the saved weights, if every item has one
+    const saved = savedWeights(items, range);
+    if (saved) {
+      const values = range ? saved.flatMap(w => [w.lo, w.hi]) : saved.map(w => w.single);
+      const levels = fitLevels(values);
+      items.forEach((item, i) => {
+        if (range) {
+          item.levels.lo = levels[2 * i];
+          item.levels.hi = levels[2 * i + 1];
+        } else {
+          item.levels.single = levels[i];
+        }
+      });
+    }
     render();
+
+    resets.push(() => {
+      items.forEach(item => { item.levels = {single: 1, lo: 1, hi: 1}; });
+      render();
+    });
   }
 
   document.querySelectorAll(".importance-section").forEach(setupSection);
+  document.querySelectorAll("[data-importance-reset]").forEach(button => {
+    button.addEventListener("click", () => resets.forEach(reset => reset()));
+  });
 })();

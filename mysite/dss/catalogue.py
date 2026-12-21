@@ -131,8 +131,8 @@ RESOLVERS = {
 
 
 def is_computable(entry: dict, role: str) -> bool:
-    """Whether the calculation step (step 4) provides the value, so the user
-    need not enter it in step 3.
+    """Whether the calculation (step 3) provides the value, so the user
+    need not enter it in the performance matrix.
 
     - KPIs: calculated for the roles in the entry's "calculated_for" (default:
       every role); quality and productivity parameters come from the
@@ -205,7 +205,8 @@ def alternative_has_value(criterion, alternative) -> bool:
 
 
 def missing_cells(session) -> list[tuple]:
-    """(criterion, alternative) pairs whose value the user must enter (step 3)."""
+    """(criterion, alternative) pairs whose value the user must enter
+    (in the performance matrix, step 3), whether entered yet or not."""
     alternatives = list(session.alternatives.select_related("experiment", "setup__station"))
     return [
         (criterion, alt)
@@ -213,3 +214,9 @@ def missing_cells(session) -> list[tuple]:
         for alt in alternatives
         if not alternative_has_value(criterion, alt)
     ]
+
+
+def unfilled_cells(session) -> list[tuple]:
+    """The missing_cells that have no value yet. The MCDA needs them all."""
+    return [(criterion, alt) for criterion, alt in missing_cells(session)
+            if alt.values.get(criterion.name) is None]

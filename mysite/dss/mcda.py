@@ -88,6 +88,12 @@ def sample_performance_matrix(df, rng):
 # PROMETHEE HELPER FUNCTIONS
 # ============================================================
 
+def nan_diagonal(matrix: pd.DataFrame) -> pd.DataFrame:
+    """A pairwise matrix with NaN on the diagonal: an alternative is not
+    compared with itself."""
+    return matrix.mask(np.eye(len(matrix), dtype=bool))
+
+
 def preference_difference(x_a: float, x_b: float, direction: str) -> float:
     """
     Compute the performance difference between alternatives a and b,
@@ -883,7 +889,7 @@ def deterministic_promethee(config: McdaConfig):
         "NFS (phi)": nfs,
         "rank": nfs.rank(method="dense", ascending=False),
     }).sort_values("rank")
-    return {"net_flow_scores": nfs_df, "pairwise_prefs": S}
+    return {"net_flow_scores": nfs_df, "pairwise_prefs": nan_diagonal(S)}
 
 def run_performance_uncertainty(config: McdaConfig):
     """
@@ -942,7 +948,7 @@ def run_performance_uncertainty(config: McdaConfig):
 
     rank_accept = rank_counts / n_samples
     win_prob = win_counts / n_samples
-    outrank_prob = outrank_counts / n_samples
+    outrank_prob = nan_diagonal(outrank_counts / n_samples)
 
     ranks = np.arange(1, n_alts + 1, dtype=float)
 
@@ -1091,7 +1097,7 @@ def run_smaa(config: McdaConfig, analysis_type="full_smaa"):
 
     rank_accept = rank_counts / accepted
     win_prob = win_counts / accepted
-    outrank_prob = outrank_counts / accepted
+    outrank_prob = nan_diagonal(outrank_counts / accepted)
 
     ranks = np.arange(1, n_alts + 1, dtype=float)
     exp_rank = (rank_accept.values * ranks).sum(axis=1)

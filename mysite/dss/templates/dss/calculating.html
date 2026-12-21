@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Step 4: Calculation{% endblock %}
+{% block title %}Step 3: Calculation{% endblock %}
 
 {% block content %}
 <div style="max-width: 760px">
@@ -38,7 +38,7 @@
     {% else %}
     <form method="post" class="d-flex justify-content-between mt-4 pt-3 border-top">
       {% csrf_token %}
-      <a class="btn btn-outline-secondary" href="{% url 'dss_ui:values' token=session.token %}"><i class="bi bi-arrow-left" aria-hidden="true"></i>Back</a>
+      <a class="btn btn-outline-secondary" href="{% url 'dss_ui:criteria' token=session.token %}"><i class="bi bi-arrow-left" aria-hidden="true"></i>Back</a>
       <button type="submit" class="btn btn-primary">Calculate<i class="bi bi-calculator" aria-hidden="true"></i></button>
     </form>
     {% endif %}

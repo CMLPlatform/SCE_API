@@ -1,5 +1,7 @@
 """KPI calculation and result-formatting helpers, shared by the
 DSS API views and the UI views."""
+import math
+
 import numpy as np
 import pandas as pd
 
@@ -27,12 +29,32 @@ RESULT_NAMES = {
     "samples_used":        "Rejection sampling diagnostics",
 }
 
+def format_number(value, digits: int = 3) -> str:
+    """A number for display with `digits` significant digits, without
+    scientific notation: 12,346 · 1.24 · 0.00123. Whole numbers (also
+    floats such as ranks) keep all their digits, without decimals. None
+    and NaN (e.g. the diagonal of a pairwise matrix) give a dash."""
+    if value is None:
+        return "–"
+    if isinstance(value, (bool, np.bool_)):
+        return str(value)
+    if isinstance(value, (np.integer, int)):
+        return f"{int(value):,}"
+    value = float(value)
+    if math.isnan(value):
+        return "–"
+    if math.isinf(value):
+        return str(value)
+    if value.is_integer():  # E.g. ranks: 2, not 2.00
+        return f"{int(value):,}"
+    decimals = max(0, digits - 1 - math.floor(math.log10(abs(value))))
+    return f"{value:,.{decimals}f}"
+
+
 def _format(value) -> str:
-    """Normalise numpy scalars and round floats to 4 digits for display."""
-    if isinstance(value, (np.floating, float)):
-        return f"{float(value):.4f}"
-    elif isinstance(value, (np.integer, int)):
-        return str(int(value))
+    """Normalise numpy scalars and format numbers for display."""
+    if value is None or isinstance(value, (np.floating, float, np.integer, int)):
+        return format_number(value)
     return str(value)
 
 def _df_to_ctx(df: pd.DataFrame) -> dict:
@@ -62,15 +84,15 @@ def _build_sections(result: dict) -> list[dict]:
 
         if isinstance(value, pd.DataFrame):
             sections.append({
-                "label": label, "type": "dataframe", "data": _df_to_ctx(value)
+                "key": key, "label": label, "type": "dataframe", "data": _df_to_ctx(value)
             })
         elif isinstance(value, pd.Series):
             sections.append({
-                "label": label, "type": "series", "data": _series_to_ctx(value)
+                "key": key, "label": label, "type": "series", "data": _series_to_ctx(value)
             })
         else:
             sections.append({
-                "label": label, "type": "scalar", "data": _format(value)
+                "key": key, "label": label, "type": "scalar", "data": _format(value)
             })
 
     return sections

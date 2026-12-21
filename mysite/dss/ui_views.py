@@ -1,9 +1,10 @@
 """UI-driven DSS workflow for process developers (PD) and key account
 managers (KAM). The API views in views.py stay available.
 
-PD:  welcome → 1 experiments → 2 criteria → 3 missing values → 4 calculation
-     and performance matrix → 5 MCDA preferences (PreferencesView) → 6 results.
-KAM: welcome → 1a stations → 1 setups → 2-6 as PD → 7 DPP metadata.
+PD:  welcome → 1 experiments → 3 calculation and performance matrix (with
+     the missing values) → 4 MCDA preferences (McdaSettings) → 5 results.
+     Step 1 selects the default criteria; step 2 (criteria) is optional.
+KAM: welcome → 1a stations → 1 setups → 2-5 as PD → 6 DPP metadata.
 
 All state lives on McdaSession (found by its token); each UI session belongs
 to the user who made it. The current role is kept in the browser session.
@@ -21,14 +22,16 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
 from django.views.generic import CreateView, ListView, TemplateView
 
-from .catalogue import direction, entries_by_key, is_computable, is_yes_no, load_catalogue, missing_cells
+from .catalogue import (
+    direction, entries_by_key, is_computable, is_yes_no, load_catalogue, missing_cells, unfilled_cells,
+)
 from .forms import (
     BaseConfigForm, MissingValuesForm, SamplingConfigForm, WeightsThresholdsForm, used_group_names,
 )
-from .kpi_calc import _build_sections
+from .kpi_calc import _build_sections, format_number
 from .mcda import mcda
 from .models import (
-    CritGroup, Criterion, DecisionMatrix, DppDefaults, Experiment, McdaSession, ResultPlot, Results,
+    CritGroup, Criterion, DecisionMatrix, DppDefaults, Experiment, McdaDefaults, McdaSession, ResultPlot, Results,
     WeldingSetup, WeldStation,
 )
 from .plot import fig_to_bytes
@@ -40,6 +43,7 @@ from .ui_forms import (
 
 ROLES = dict(McdaSession.Role.choices)
 # Criteria selected when a session's criteria are chosen for the first time
+# (step 1; the catalogue's quality and productivity parameters are added)
 DEFAULT_CRITERIA = {
     "pd": ["kpi:Process energy use", "kpi:Process carbon footprint", "kpi:Operating costs"],
     "kam": ["kpi:Process energy use", "kpi:Process carbon footprint", "kpi:Total production costs",
@@ -64,7 +68,7 @@ def steps(session: McdaSession | None, role: str, current: str) -> list[dict]:
 
     token = session.token if session else None
     calculated = session is not None and session.status in DONE
-    has_criteria = session is not None and session.criteria.exists()
+    complete = calculated and not unfilled_cells(session)
     if role == "kam":
         first = [("stations", "Stations", url("stations")),
                  ("select", "1. Setups", url("kam_edit", token=token) if token else url("kam_setups"))]
@@ -72,14 +76,13 @@ def steps(session: McdaSession | None, role: str, current: str) -> list[dict]:
         first = [("select", "1. Experiments", url("pd_edit", token=token) if token else url("pd_select"))]
     later = [
         ("criteria", "2. Criteria", url("criteria", token=token) if token else None),
-        ("values", "3. Missing values", url("values", token=token) if has_criteria else None),
-        ("matrix", "4. Performance", url("matrix", token=token) if calculated else None),
-        ("mcda", "5. Preferences", url("preferences", token=token, part=1) if calculated else None),
-        ("results", "6. Results",
+        ("matrix", "3. Performance", url("matrix", token=token) if calculated else None),
+        ("mcda", "4. Preferences", url("set-mcda", token=token, part=1) if complete else None),
+        ("results", "5. Results",
          reverse("results", kwargs={"token": token}) if session is not None and hasattr(session, "results") else None),
     ]
     if role == "kam":
-        later.append(("dpp", "7. DPP", None))
+        later.append(("dpp", "6. DPP", None))
     return [{"key": key, "label": label, "url": link, "current": key == current}
             for key, label, link in first + later]
 
@@ -92,8 +95,11 @@ class UiContextMixin(LoginRequiredMixin):
 
     def ui_context(self, session=None, **kwargs) -> dict:
         role = session.role if session else self.role
-        return {"session": session, "role": role, "role_name": ROLES.get(role, ""),
-                "ui_steps": steps(session, role, self.step_key) if role else [], **kwargs}
+        return {
+            "session": session, "role": role, "role_name": ROLES.get(role, ""),
+            "ui_steps": steps(session, role, self.step_key) if role else [],
+            **kwargs
+        }
 
 
 # -----------------------------------
@@ -174,7 +180,7 @@ class ExperimentSelectView(UiContextMixin, View):
                         session=session, name=str(experiment), experiment=experiment,
                     )
             mark_changed(session)
-        return redirect("dss_ui:criteria", token=session.token)
+        return start_with_default_criteria(session)
 
 
 def mark_changed(session) -> None:
@@ -182,6 +188,34 @@ def mark_changed(session) -> None:
     if session.status != McdaSession.Status.CALCULATING:
         session.status = McdaSession.Status.DRAFT
         session.save(update_fields=["status"])
+
+
+def ensure_calculation(session) -> None:
+    """Start the calculation, unless one is running."""
+    if session.status != McdaSession.Status.CALCULATING or is_stalled(session):
+        start_calculation(session)
+
+
+def default_criteria_keys(session, alternatives) -> set[str]:
+    """Catalogue keys selected by default: DEFAULT_CRITERIA of the role, and
+    the quality and productivity parameters of the alternatives."""
+    return set(DEFAULT_CRITERIA[session.role]) | {
+        key for key in entries_by_key(session.role, alternatives)
+        if key.startswith(("quality:", "productivity:"))
+    }
+
+
+def start_with_default_criteria(session):
+    """After step 1: select the default criteria (unless the user chose
+    criteria before) and calculate the performance matrix. Step 2 can
+    change the criteria afterwards."""
+    if not session.all_criteria.exists():
+        alternatives = list(session.alternatives.select_related("experiment", "setup__station"))
+        catalogue = entries_by_key(session.role, alternatives)
+        keys = default_criteria_keys(session, alternatives)
+        sync_criteria(session, [entry for key, entry in catalogue.items() if key in keys])
+    ensure_calculation(session)
+    return redirect("dss_ui:calculate", token=session.token)
 
 
 # -----------------------------------
@@ -310,7 +344,7 @@ class SetupBuilderView(UiContextMixin, View):
                     alternative.name, alternative.experiment = name, setup.experiment
                     alternative.save(update_fields=["name", "experiment"])
             mark_changed(session)
-        return redirect("dss_ui:criteria", token=session.token)
+        return start_with_default_criteria(session)
 
 
 # -----------------------------------
@@ -326,10 +360,7 @@ class CriteriaSelectView(UiContextMixin, View):
         selected = set(session.criteria.values_list("key", flat=True))
         if not session.all_criteria.exists():
             alternatives = list(session.alternatives.select_related("experiment", "setup__station"))
-            selected = set(DEFAULT_CRITERIA[session.role]) | {
-                key for key, entry in entries_by_key(session.role, alternatives).items()
-                if key.startswith(("quality:", "productivity:"))
-            }
+            selected = default_criteria_keys(session, alternatives)
         return self.render_page(request, session, selected)
 
     def render_page(self, request, session, selected):
@@ -351,15 +382,18 @@ class CriteriaSelectView(UiContextMixin, View):
         if not keys:
             messages.error(request, "Select at least one criterion.")
             return self.render_page(request, session, set())
-        sync_criteria(session, [catalogue[key] for key in keys])
-        if missing_cells(session):
-            return redirect("dss_ui:values", token=session.token)
+        changed = sync_criteria(session, [catalogue[key] for key in keys])
+        session.refresh_from_db(fields=["status"])
+        if not changed and session.status in DONE:
+            return redirect("dss_ui:matrix", token=session.token)
+        ensure_calculation(session)
         return redirect("dss_ui:calculate", token=session.token)
 
 
 @transaction.atomic
-def sync_criteria(session, entries: list[dict]) -> None:
-    """Make the session's criteria and groups match the selected catalogue entries."""
+def sync_criteria(session, entries: list[dict]) -> bool:
+    """Make the session's criteria and groups match the selected catalogue
+    entries. Returns whether they changed."""
     role = session.role
     keep = {entry["key"] for entry in entries}
     session.all_criteria.exclude(key__in=keep).delete()
@@ -385,36 +419,11 @@ def sync_criteria(session, entries: list[dict]) -> None:
     session.groups.filter(criteria__isnull=True).delete()
     if changed:
         mark_changed(session)
+    return changed
 
 
 # -----------------------------------
-# Step 3: missing values
-# -----------------------------------
-
-class MissingValuesView(UiContextMixin, View):
-    step_key = "values"
-    template_name = "dss/missing_values.html"
-
-    def get(self, request, token):
-        session = get_user_session(request, token)
-        return self.render_page(request, session, MissingValuesForm(session))
-
-    def render_page(self, request, session, form):
-        return render(request, self.template_name, self.ui_context(session, form=form))
-
-    def post(self, request, token):
-        session = get_user_session(request, token)
-        form = MissingValuesForm(session, request.POST)
-        if not form.is_valid():
-            return self.render_page(request, session, form)
-        form.save()
-        if session.status != McdaSession.Status.CALCULATING or is_stalled(session):
-            start_calculation(session)
-        return redirect("dss_ui:calculate", token=session.token)
-
-
-# -----------------------------------
-# Step 4: calculation and performance matrix
+# Step 3: calculation and performance matrix
 # -----------------------------------
 
 class CalculateView(UiContextMixin, View):
@@ -430,11 +439,7 @@ class CalculateView(UiContextMixin, View):
 
     def post(self, request, token):
         session = get_user_session(request, token)
-        if any(alt.values.get(c.name) is None for c, alt in missing_cells(session)):
-            messages.error(request, "First enter the missing values.")
-            return redirect("dss_ui:values", token=session.token)
-        if session.status != McdaSession.Status.CALCULATING or is_stalled(session):
-            start_calculation(session)
+        ensure_calculation(session)
         return redirect("dss_ui:calculate", token=session.token)
 
 
@@ -459,15 +464,23 @@ def _midpoint(value):
 
 def _format_value(value) -> str:
     if isinstance(value, (list, tuple)):
-        return f"{value[0]:.4g} – {value[1]:.4g}"
-    return f"{value:.4g}" if isinstance(value, float) else str(value)
+        return f"{format_number(value[0])} – {format_number(value[1])}"
+    return format_number(value) if isinstance(value, (int, float)) else str(value)
 
 
-def matrix_rows(session) -> list[dict]:
+def matrix_rows(session, form: MissingValuesForm | None = None) -> list[dict]:
     """Performance matrix: one row per criterion, cells coloured from red
-    (worst) to green (best) within the row, following its direction."""
+    (worst) to green (best) within the row, following its direction.
+
+    Rows with values the user enters (manual criteria, and parameters that
+    some alternatives lack) are `editable`, with `inputs`: the fields of
+    `form` (a MissingValuesForm): {alternative, field}, with field None for
+    calculated cells.
+    `missing` rows still lack a value."""
     alternatives = list(session.alternatives.order_by("pk"))
     catalogue = entries_by_key(session.role, alternatives)
+    form = form or MissingValuesForm(session)
+    form_rows = {row["criterion"].pk: row for row in form.rows}
     rows = []
     for criterion in session.criteria.select_related("group").order_by("group__name", "name"):
         binary = is_yes_no(catalogue.get(criterion.key, {}))
@@ -496,36 +509,71 @@ def matrix_rows(session) -> list[dict]:
             cells.append({
                 "value": value,
                 "text": ("✓" if value else "✗") if binary and value is not None else
-                        ("–" if value is None else _format_value(value)),
+                        ("" if value is None else _format_value(value)),
                 "uncertain": isinstance(value, (list, tuple)),
                 "hue": None if share is None else round(share * 120),
                 "best": share == 1 and len(numbers) > 1,
             })
-        rows.append({"criterion": criterion, "cells": cells, "binary": binary})
+        form_row = form_rows.get(criterion.pk)
+        rows.append({
+            "criterion": criterion, "cells": cells, "binary": binary,
+            "missing": any(value is None for value in values),
+            "editable": form_row is not None,
+            "inputs": [
+                {"alternative": alt, "field": field} for alt, field in zip(alternatives, form_row["cells"])
+            ] if form_row else None,
+            "errors": form_row is not None and any(f is not None and f.errors for f in form_row["cells"]),
+        })
     return rows
 
 
 class PerformanceMatrixView(UiContextMixin, View):
+    """Step 3: the performance matrix. Values that the calculation cannot
+    provide are entered per row (criterion) in an inline form."""
     step_key = "matrix"
     template_name = "dss/performance_matrix.html"
+
+    def render_page(self, request, session, form=None):
+        context = self.ui_context(
+            session, alternatives=session.alternatives.order_by("pk"),
+            rows=matrix_rows(session, form), warnings=session.progress.get("warnings", []),
+            n_unfilled=len(unfilled_cells(session)),
+        )
+        return render(request, self.template_name, context)
 
     def get(self, request, token):
         session = get_user_session(request, token)
         if session.status not in DONE:
             return redirect("dss_ui:calculate", token=session.token)
-        context = self.ui_context(
-            session, alternatives=session.alternatives.order_by("pk"),
-            rows=matrix_rows(session), warnings=session.progress.get("warnings", []),
-        )
-        return render(request, self.template_name, context)
+        return self.render_page(request, session)
+
+    def post(self, request, token):
+        """Save the entered values of one row."""
+        session = get_user_session(request, token)
+        if session.status not in DONE:
+            return redirect("dss_ui:calculate", token=session.token)
+        pk = request.POST.get("criterion", "")
+        if not pk.isdigit():
+            raise Http404("No such criterion.")
+        criterion = get_object_or_404(Criterion, pk=pk, session=session, used=True)
+        form = MissingValuesForm(session, request.POST, criterion=criterion)
+        if not form.is_valid():
+            return self.render_page(request, session, form)
+        form.save()
+        if session.status == McdaSession.Status.COMPLETE:
+            # The results no longer match the matrix
+            session.status = McdaSession.Status.CALCULATED
+            session.save(update_fields=["status"])
+        messages.success(request, f"Saved the values of '{criterion.name}'.")
+        return redirect(f"{reverse('dss_ui:matrix', kwargs={'token': session.token})}#crit-{criterion.pk}")
 
 
 # -----------------------------------
-# Step 5: MCDA preferences
+# Step 4: MCDA preferences
 # -----------------------------------
 
-def setup_context() -> dict:
-    """Options of part 5.1, each {value, label, hint}.
+def setup_context(session=None) -> dict:
+    """Options of part 4.1, each {value, label, hint}.
     Hints help users who aren't MCDA experts."""
     return {
         "scenario_options": [
@@ -558,39 +606,55 @@ def setup_context() -> dict:
             {"value": "hierarchical", "label": "Hierarchical",
              "hint": "Group weights × local criterion weights."},
         ],
+        # In order of strictness, for the slider
         "veto_type_options": [
-            {"value": "no",   "label": "None",  "hint": "No veto applied"},
-            {"value": "hard", "label": "Hard",  "hint": "Disqualify alternatives"},
-            {"value": "soft", "label": "Soft",  "hint": "Penalise alternatives"},
+            {"value": "no",   "label": "None",
+             "hint": "No veto: a large disadvantage on one criterion can be "
+                     "made up for by the other criteria."},
+            {"value": "soft", "label": "Soft",
+             "hint": "An alternative that is much worse than another on some criterion "
+                     "(more than its veto threshold) gets a lower score."},
+            {"value": "hard", "label": "Hard",
+             "hint": "An alternative that is much worse than another on some criterion "
+                     "(more than its veto threshold) cannot be preferred to it."},
         ],
     }
 
 
+# Threshold columns of part 4.2: (field prefix, heading, description)
+THRESHOLD_COLUMNS = {
+    "indifference": ("Indifference", "Smaller differences are ignored: both alternatives "
+                     "count as equally good on this criterion."),
+    "preference": ("Preference", "From this difference on, the better alternative is fully "
+                   "preferred. Between the indifference and preference thresholds, the "
+                   "preference grows step by step."),
+    "veto": ("Veto", "An alternative that is worse than another by more than this is "
+             "disqualified (hard veto) or penalised (soft veto), whatever its other scores."),
+}
+
+
 def weights_context(session) -> dict:
-    """Context of part 5.2: depends on the choices of part 5.1."""
-    directions = {crit.name: crit.direction for crit in session.criteria}
+    """Context of part 4.2: depends on the choices of part 4.1."""
+    criteria = list(session.criteria.order_by("group__name", "name"))
     group_names = used_group_names(session)
     criteria_by_group = {
-        group: list(session.criteria.filter(group__name=group).values_list("name", flat=True))
+        group: [crit.name for crit in criteria if crit.group.name == group]
         for group in group_names
     }
-    threshold_hint = (
-        "Indifference and preference threshold per criterion. "
-        if session.method == "promethee"
-        else "Indifference threshold per criterion (optional). "
-    ) + ("As % of the better value in each comparison "
-         "(for KPIs with a target value: % of the target).")
+    kinds = [kind for kind, applies in WeightsThresholdsForm.THRESHOLDS if applies(session)]
     return {
-        "criteria": directions,
+        "criteria": [crit.name for crit in criteria],
+        "units": {crit.name: crit.unit for crit in criteria},
         "groups": group_names,
         "criteria_by_group": criteria_by_group,
-        "threshold_hint": threshold_hint,
+        "threshold_columns": [(kind, *THRESHOLD_COLUMNS[kind]) for kind in kinds],
         "weight_range": session.scenario.startswith("bounded"),
+        "has_previous": McdaDefaults.objects.filter(user=session.user_id).exists(),
     }
 
 
 def sampling_context(session) -> dict:
-    """Context of part 5.3: the used criteria and groups, and for
+    """Context of part 4.3: the used criteria and groups, and for
     hierarchical weights the criteria in each group."""
     criteria = session.criteria
     groups = {crit.group for crit in criteria}
@@ -632,36 +696,90 @@ def run_mcda(session) -> None:
         session.save(update_fields=["status"])
 
 
-class PreferencesView(UiContextMixin, View):
-    """Step 5: MCDA preferences in 3 parts: 5.1 analysis setup,
-    5.2 weights & thresholds, 5.3 sampling & ranking (for uncertain scenarios).
+# Part 4.1 for a user without MCDA defaults: the simplest analysis
+SIMPLEST_SETUP = {"weight_mode": "equal", "scenario": "deterministic",
+                  "method": "simple", "veto_type": "no"}
+
+
+def session_settings(session) -> dict:
+    """The MCDA settings of `session`, as McdaDefaults stores them."""
+    return {f: getattr(session, f) for f in McdaDefaults.SETTINGS_FIELDS}
+
+
+class McdaSettings(UiContextMixin, View):
+    """Step 4: MCDA preferences in 3 parts: 4.1 analysis setup,
+    4.2 weights & thresholds (skipped when there is nothing to set),
+    4.3 sampling & ranking (for uncertain scenarios).
     After the last part, runs the MCDA and shows the results.
+
+    Saved settings become the user's McdaDefaults: they prefill part 4.1 of
+    new sessions, and part 4.2 offers to apply them ("?previous=1").
     """
     step_key = "mcda"
     PARTS = {
-        1: (BaseConfigForm, "dss/mcda_setup.html"),
-        2: (WeightsThresholdsForm, "dss/mcda_weights.html"),
-        3: (SamplingConfigForm, "dss/mcda_sampling.html"),
+        1: (BaseConfigForm, "dss/mcda_setup.html", setup_context),
+        2: (WeightsThresholdsForm, "dss/mcda_weights.html", weights_context),
+        3: (SamplingConfigForm, "dss/mcda_sampling.html", sampling_context),
+    }
+    # The settings each part saves (and copies to the user's McdaDefaults)
+    PART_FIELDS = {
+        1: ("scenario", "method", "weight_mode", "veto_type"),
+        2: ("group_weights", "local_weights", "criterion_weights",
+            "thresholds", "veto_thresholds", "penalty_factor"),
+        3: ("n_samples", "group_ranks", "local_ranks", "crit_ranks"),
     }
 
     @staticmethod
-    def _next_part(part: int, session) -> int | None:
-        if part == 1:
+    def _has_weights_or_thresholds(session) -> bool:
+        """Whether part 4.2 has anything to set."""
+        return bool(WeightsThresholdsForm(session).fields)
+
+    def _next_part(self, part: int, session) -> int | None:
+        if part == 1 and self._has_weights_or_thresholds(session):
             return 2
-        if part == 2 and (session.scenario != "deterministic" or session.has_uncertain_values()):
+        if part <= 2 and (session.scenario != "deterministic" or session.has_uncertain_values()):
             return 3  # Sampling is needed for uncertain weights or uncertain values
         return None
 
-    def get_form(self, part: int, session, data=None):
+    def _previous_part(self, part: int, session) -> int | None:
+        if part == 3 and not self._has_weights_or_thresholds(session):
+            return 1
+        return part - 1 or None
+
+    def get_form(self, part: int, session, data=None, previous: bool = False):
+        """The form of `part`. Without data, prefilled with the session's
+        settings; part 4.1 of a new session (and with `previous`, any part)
+        with the user's defaults, else the simplest setup."""
         form_class = self.PARTS[part][0]
-        return form_class(data) if part == 1 else form_class(session, data)
+        if data is not None:
+            return form_class(data) if part == 1 else form_class(session, data)
+        defaults = McdaDefaults.objects.filter(user=session.user_id).first()
+        saved = session_settings(session)
+        if part == 1:
+            if session.scenario is None or previous:  # Not chosen yet
+                saved = defaults.values if defaults else {}
+            return form_class(initial={
+                name: saved.get(name) or simplest for name, simplest in SIMPLEST_SETUP.items()
+            })
+        form = form_class(session)
+        if previous and defaults:
+            form.initial_from(defaults.values)
+        elif not previous:
+            form.initial_from(saved)
+            if defaults and part == 3 and not session.n_samples:
+                form.initial_from(defaults.values)
+        return form
 
     def render_part(self, request, part: int, session, form):
-        part_context = {1: setup_context, 2: weights_context, 3: sampling_context}[part]
-        extra = part_context() if part == 1 else part_context(session)
-        back_url = (reverse("dss_ui:matrix", kwargs={"token": session.token}) if part == 1
-                    else reverse("dss_ui:preferences", kwargs={"token": session.token, "part": part - 1}))
-        context = self.ui_context(session, form=form, part=part, back_url=back_url, **extra)
+        part_context = self.PARTS[part][2](session)
+        previous_part = self._previous_part(part, session)
+        back_url = (
+            reverse("dss_ui:set-mcda", kwargs={"token": session.token, "part": previous_part})
+            if previous_part else reverse("dss_ui:matrix", kwargs={"token": session.token})
+        )
+        context = self.ui_context(
+            session, form=form, part=part, back_url=back_url, **part_context
+        )
         return render(request, self.PARTS[part][1], context)
 
     def _check(self, request, token, part: int):
@@ -671,13 +789,21 @@ class PreferencesView(UiContextMixin, View):
         session = get_user_session(request, token)
         if session.status not in DONE:
             return session, redirect("dss_ui:calculate", token=session.token)
+        if unfilled_cells(session):
+            messages.error(request, "First fill in the empty rows of the performance matrix.")
+            return session, redirect("dss_ui:matrix", token=session.token)
         return session, None
 
     def get(self, request, token, part: int):
         session, response = self._check(request, token, part)
         if response:
             return response
-        return self.render_part(request, part, session, self.get_form(part, session))
+        if part == 2 and not self._has_weights_or_thresholds(session):
+            return redirect("dss_ui:set-mcda", token=session.token, part=1)  # Skipped
+        previous = request.GET.get("previous") == "1"
+        if previous:
+            messages.info(request, "Your previous settings are filled in. Save to use them.")
+        return self.render_part(request, part, session, self.get_form(part, session, previous=previous))
 
     def post(self, request, token, part: int):
         session, response = self._check(request, token, part)
@@ -687,10 +813,19 @@ class PreferencesView(UiContextMixin, View):
         if not form.is_valid():
             return self.render_part(request, part, session, form)
         form.save(session)
+        if session.user_id:
+            defaults, _ = McdaDefaults.objects.get_or_create(user_id=session.user_id)
+            defaults.update_from(session, self.PART_FIELDS[part])
+        if part == 1 and not self._has_weights_or_thresholds(session):
+            # Part 4.2 is skipped: save its empty form (no thresholds), but
+            # keep the user's previous weights and thresholds as defaults
+            skipped = WeightsThresholdsForm(session, {})
+            if skipped.is_valid():
+                skipped.save(session)
 
         next_part = self._next_part(part, session)
         if next_part:
-            return redirect("dss_ui:preferences", token=session.token, part=next_part)
+            return redirect("dss_ui:set-mcda", token=session.token, part=next_part)
         try:
             run_mcda(session)
         except RuntimeError as e:
@@ -699,7 +834,7 @@ class PreferencesView(UiContextMixin, View):
 
 
 # -----------------------------------
-# Step 6: results actions
+# Step 5: results actions
 # -----------------------------------
 
 class RecommendView(LoginRequiredMixin, View):
@@ -718,7 +853,7 @@ class RecommendView(LoginRequiredMixin, View):
 
 
 # -----------------------------------
-# KAM 7: DPP metadata
+# KAM 6: DPP metadata
 # -----------------------------------
 
 class DppMetadataView(UiContextMixin, View):

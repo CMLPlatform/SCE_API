@@ -6,9 +6,12 @@ from django.urls import reverse
 
 from dpp.models import Company, ProductionLine, Publisher
 
-from ..catalogue import load_catalogue, missing_cells
+from ..catalogue import load_catalogue, missing_cells, unfilled_cells
 from ..lca import build_supply_chain, delete_supply_chain
-from ..models import Criterion, CritGroup, DppDefaults, McdaSession, ResultPlot, WeldingSetup, WeldStation
+from ..models import (
+    Criterion, CritGroup, DppDefaults, McdaDefaults, McdaSession, ResultPlot, WeldingSetup, WeldStation,
+)
+from ..ui_views import SIMPLEST_SETUP
 from .helpers import SYNC, create_experiment, create_station, make_user
 
 
@@ -52,10 +55,25 @@ class PdFlowTests(TestCase):
         self.assertFalse(McdaSession.objects.exists())
 
     def start(self) -> McdaSession:
-        self.client.post(reverse("dss_ui:pd_select"), {"experiments": [1, 2]})
+        """Step 1: straight to the calculation, with the default criteria."""
+        response = self.client.post(reverse("dss_ui:pd_select"), {"experiments": [1, 2]})
         session = McdaSession.objects.get()
         self.assertEqual((session.user, session.role), (self.user, "pd"))
+        self.assertRedirects(response, reverse("dss_ui:calculate", kwargs={"token": session.token}),
+                             target_status_code=302)
+        session.refresh_from_db()
+        self.assertEqual(session.status, "calculated", session.error_message)
+        self.assertIn("kpi:Process energy use", set(session.criteria.values_list("key", flat=True)))
         return session
+
+    def matrix_url(self, session):
+        return reverse("dss_ui:matrix", kwargs={"token": session.token})
+
+    def enter_values(self, session, criterion, values) -> object:
+        """Post the inline form of one matrix row."""
+        cells = [(c, a) for c, a in missing_cells(session) if c == criterion]
+        data = {f"value_{c.pk}_{a.pk}": value for (c, a), value in zip(cells, values)}
+        return self.client.post(self.matrix_url(session), {"criterion": criterion.pk, **data})
 
     def test_full_flow(self):
         session = self.start()
@@ -66,38 +84,48 @@ class PdFlowTests(TestCase):
                 "dpp:ProductProperties.weight"]
         response = self.client.post(url, {"criteria": keys})
         self.assertEqual(self.client.get(reverse("dss_ui:welcome")).status_code, 200)
-        # The product weight cannot be calculated: enter it
-        self.assertRedirects(response, reverse("dss_ui:values", kwargs={"token": session.token}))
-        weight = session.all_criteria.get(key="dpp:ProductProperties.weight")
-        self.assertEqual((weight.source, weight.mandatory, weight.direction), ("manual", True, "min"))
-
-        cells = missing_cells(session)
-        self.assertEqual(len(cells), 2)
-        data = {f"value_{c.pk}_{a.pk}": value for (c, a), value in zip(cells, ["4", "3.5, 4.5"])}
-        response = self.client.post(reverse("dss_ui:values", kwargs={"token": session.token}), data)
+        # Changed criteria: calculated again, without the product weight
         self.assertRedirects(response, reverse("dss_ui:calculate", kwargs={"token": session.token}),
                              target_status_code=302)
         session.refresh_from_db()
         self.assertEqual(session.status, "calculated", session.error_message)
-        values = session.alternatives.get(experiment=self.e2).values
-        self.assertEqual(values["Product weight (product properties)"] if "Product weight (product properties)" in values
-                         else values[weight.name], [3.5, 4.5])
-        self.assertEqual(values["strength"], 10)
+        weight = session.all_criteria.get(key="dpp:ProductProperties.weight")
+        self.assertEqual((weight.source, weight.mandatory, weight.direction), ("manual", True, "min"))
+        self.assertEqual(len(unfilled_cells(session)), 2)
 
-        response = self.client.get(reverse("dss_ui:matrix", kwargs={"token": session.token}))
-        self.assertEqual(response.status_code, 200)
+        # The matrix shows the weight as an empty row; preferences wait for it
+        part = lambda n: reverse("dss_ui:set-mcda", kwargs={"token": session.token, "part": n})
+        response = self.client.get(self.matrix_url(session))
         self.assertEqual(len(response.context["rows"]), 4)
+        row = next(r for r in response.context["rows"] if r["criterion"] == weight)
+        self.assertTrue(row["missing"] and row["editable"])
+        self.assertContains(response, f'id="crit-{weight.pk}-form"')
+        self.assertContains(response, "Fill in the empty rows first")
+        self.assertRedirects(self.client.get(part(1)), self.matrix_url(session))
 
-        # MCDA preferences (step 5.1-5.3) and results
-        part = lambda n: reverse("dss_ui:preferences", kwargs={"token": session.token, "part": n})
+        # Invalid values: the row stays open with the error
+        response = self.enter_values(session, weight, ["4", "much"])
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Enter a number, or a range")
+        response = self.enter_values(session, weight, ["4", "3.5, 4.5"])
+        self.assertRedirects(response, self.matrix_url(session) + f"#crit-{weight.pk}")
+        values = session.alternatives.get(experiment=self.e2).values
+        self.assertEqual(values[weight.name], [3.5, 4.5])
+        self.assertEqual(values["strength"], 10)
+        self.assertEqual(unfilled_cells(session), [])
+
+        # MCDA preferences (step 4.1-4.3): a new user starts with the simplest setup
         response = self.client.get(part(1))
-        self.assertContains(response, "Step 5.1")
+        self.assertContains(response, "Step 4.1")
+        self.assertEqual(response.context["form"].initial, SIMPLEST_SETUP)
+        self.assertContains(response, 'type="range"')  # The veto slider
         response = self.client.post(part(1), {"scenario": "deterministic", "method": "simple",
                                                 "weight_mode": "flat", "veto_type": "no"})
         self.assertRedirects(response, part(2))
         response = self.client.get(part(2))
         self.assertContains(response, "importance-section")
         self.assertContains(response, "imp-block")
+        self.assertContains(response, "data-importance-reset")
         weights = {f"local_weight_{c.name}": "0.25" for c in session.criteria}
         response = self.client.post(part(2), weights)
         # A value is a range: sampling settings are needed
@@ -106,9 +134,16 @@ class PdFlowTests(TestCase):
         self.assertRedirects(response, reverse("results", kwargs={"token": session.token}))
         session.refresh_from_db()
         self.assertEqual(session.status, "complete")
+        # The settings are the user's defaults now
+        defaults = McdaDefaults.objects.get(user=self.user)
+        self.assertEqual((defaults.get("weight_mode"), defaults.get("n_samples")), ("flat", 200))
 
         response = self.client.get(reverse("results", kwargs={"token": session.token}))
         self.assertContains(response, "Recommend for KAM")
+        # The performance matrix in the layout of step 3, without inline forms
+        self.assertContains(response, "performance-matrix")
+        self.assertNotContains(response, f'id="crit-{weight.pk}-form"')
+        self.assertEqual(len(response.context["rows"]), 4)
         # Plots are stored in the database, so any worker process can serve them
         plot = ResultPlot.objects.filter(results__session=session).first()
         self.assertIsNotNone(plot)
@@ -121,6 +156,51 @@ class PdFlowTests(TestCase):
         self.e1.refresh_from_db()
         self.assertTrue(self.e1.recommended)
 
+        # Changing a value afterwards: the results no longer match
+        self.enter_values(session, weight, ["5", "3.5, 4.5"])
+        session.refresh_from_db()
+        self.assertEqual(session.status, "calculated")
+
+    def test_mcda_defaults_prefill_the_next_session(self):
+        session = self.start()
+        McdaDefaults.objects.create(user=self.user, values={
+            "scenario": "deterministic", "method": "promethee", "weight_mode": "flat", "veto_type": "hard",
+            "criterion_weights": {"Process energy use": 0.75}, "thresholds": {"Process energy use": [5, 20]},
+            "veto_thresholds": {"Process energy use": 50},
+        })
+        part = lambda n: reverse("dss_ui:set-mcda", kwargs={"token": session.token, "part": n})
+        response = self.client.get(part(1))
+        self.assertEqual(response.context["form"].initial,
+                         {"scenario": "deterministic", "method": "promethee",
+                          "weight_mode": "flat", "veto_type": "hard"})
+        self.client.post(part(1), response.context["form"].initial)
+        # Part 4.2 starts empty (the session has no weights yet), until applied
+        response = self.client.get(part(2))
+        self.assertContains(response, "Apply previous settings")
+        self.assertNotIn("local_weight_Process energy use", response.context["form"].initial)
+        response = self.client.get(part(2) + "?previous=1")
+        initial = response.context["form"].initial
+        self.assertEqual(initial["local_weight_Process energy use"], 0.75)
+        self.assertEqual((initial["indifference_Process energy use"], initial["preference_Process energy use"],
+                          initial["veto_Process energy use"]), (5, 20, 50))
+        self.assertNotIn("local_weight_Operating costs", initial)  # Not in the defaults
+
+    def test_part_2_is_skipped_without_weights_or_thresholds(self):
+        session = self.start()
+        part = lambda n: reverse("dss_ui:set-mcda", kwargs={"token": session.token, "part": n})
+        response = self.client.post(part(1), SIMPLEST_SETUP)  # Equal weights, no thresholds
+        session.refresh_from_db()
+        self.assertEqual(session.thresholds, {c.name: 0.0 for c in session.criteria})
+        if session.has_uncertain_values():
+            self.assertRedirects(response, part(3))
+            self.assertEqual(self.client.get(part(3)).context["back_url"], part(1))
+        else:
+            self.assertRedirects(response, reverse("results", kwargs={"token": session.token}))
+        self.assertRedirects(self.client.get(part(2)), part(1))
+        # With a veto, part 2 is needed for the veto thresholds
+        response = self.client.post(part(1), {**SIMPLEST_SETUP, "veto_type": "hard"})
+        self.assertRedirects(response, part(2))
+
     def test_pd_enters_production_cycle_time(self):
         """The PD calculation has no cycle time: PD selects it as an entered criterion."""
         session = self.start()
@@ -130,41 +210,51 @@ class PdFlowTests(TestCase):
         self.assertFalse(entry["computable"])  # shown with the "enter" badge
 
         response = self.client.post(url, {"criteria": ["kpi:Process energy use", "kpi:Production cycle time"]})
-        self.assertRedirects(response, reverse("dss_ui:values", kwargs={"token": session.token}))
+        self.assertRedirects(response, reverse("dss_ui:calculate", kwargs={"token": session.token}),
+                             target_status_code=302)
         cycle_time = session.all_criteria.get(key="kpi:Production cycle time")
         self.assertEqual((cycle_time.source, cycle_time.mandatory), ("manual", True))
         self.assertEqual(session.all_criteria.get(key="kpi:Process energy use").source, "kpi")
 
         cells = missing_cells(session)
         self.assertEqual({c for c, _ in cells}, {cycle_time})
-        data = {f"value_{c.pk}_{a.pk}": value for (c, a), value in zip(cells, ["240", "300"])}
-        self.client.post(reverse("dss_ui:values", kwargs={"token": session.token}), data)
+        self.enter_values(session, cycle_time, ["240", "300"])
         session.refresh_from_db()
         self.assertEqual(session.status, "calculated", session.error_message)
         entered = sorted(alt.values[cycle_time.name] for alt in session.alternatives.all())
         self.assertEqual(entered, [240, 300])
+
+    def test_unchanged_criteria_go_back_to_the_matrix(self):
+        session = self.start()
+        keys = list(session.criteria.values_list("key", flat=True))
+        response = self.client.post(reverse("dss_ui:criteria", kwargs={"token": session.token}),
+                                    {"criteria": keys})
+        self.assertRedirects(response, self.matrix_url(session))
 
     def test_other_users_cannot_open_a_session(self):
         session = self.start()
         self.client.force_login(make_user("someone-else"))
         response = self.client.get(reverse("dss_ui:criteria", kwargs={"token": session.token}))
         self.assertEqual(response.status_code, 404)
-        response = self.client.get(reverse("dss_ui:preferences", kwargs={"token": session.token, "part": 1}))
+        response = self.client.get(reverse("dss_ui:set-mcda", kwargs={"token": session.token, "part": 1}))
+        self.assertEqual(response.status_code, 404)
+        response = self.client.post(self.matrix_url(session), {"criterion": "1"})
         self.assertEqual(response.status_code, 404)
 
     def test_preferences_wait_for_calculation(self):
         session = self.start()
-        response = self.client.get(reverse("dss_ui:preferences", kwargs={"token": session.token, "part": 1}))
+        session.status = "draft"
+        session.save()
+        response = self.client.get(reverse("dss_ui:set-mcda", kwargs={"token": session.token, "part": 1}))
         self.assertRedirects(response, reverse("dss_ui:calculate", kwargs={"token": session.token}))
 
     @override_settings(DSS_RUN_LCA=True)
     def test_lca_replaces_carbon_footprint(self):
-        session = self.start()
-        self.client.post(reverse("dss_ui:criteria", kwargs={"token": session.token}),
-                         {"criteria": ["kpi:Process carbon footprint", "lca:climate change"]})
         with patch("dss.lca.supply_chain_lca", return_value={"climate change": 7.5}) as lca, \
              patch("dss.lca.welding_process_gwp", return_value=1.25):
-            self.client.post(reverse("dss_ui:calculate", kwargs={"token": session.token}))
+            session = self.start()
+            self.client.post(reverse("dss_ui:criteria", kwargs={"token": session.token}),
+                             {"criteria": ["kpi:Process carbon footprint", "lca:climate change"]})
         session.refresh_from_db()
         self.assertEqual(session.status, "calculated", session.error_message)
         self.assertEqual(lca.call_args.args[1], ["climate change"])  # PD: GWP only
@@ -175,11 +265,10 @@ class PdFlowTests(TestCase):
 
     @override_settings(DSS_RUN_LCA=True)
     def test_failed_lca_keeps_kpi_estimate_with_warning(self):
-        session = self.start()
-        self.client.post(reverse("dss_ui:criteria", kwargs={"token": session.token}),
-                         {"criteria": ["kpi:Process carbon footprint", "kpi:Operating costs"]})
         with patch("dss.lca.supply_chain_lca", side_effect=RuntimeError("no database")):
-            self.client.post(reverse("dss_ui:calculate", kwargs={"token": session.token}))
+            session = self.start()
+            self.client.post(reverse("dss_ui:criteria", kwargs={"token": session.token}),
+                             {"criteria": ["kpi:Process carbon footprint", "kpi:Operating costs"]})
         session.refresh_from_db()
         self.assertEqual(session.status, "calculated")
         self.assertEqual(len(session.progress["warnings"]), 2)
@@ -260,20 +349,24 @@ class KamFlowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         response = self.client.post(reverse("dss_ui:kam_setups"), self.formset_data(rows))
         session = McdaSession.objects.get()
-        self.assertRedirects(response, reverse("dss_ui:criteria", kwargs={"token": session.token}))
+        # Straight to the calculation, with the default criteria
+        self.assertRedirects(response, reverse("dss_ui:calculate", kwargs={"token": session.token}),
+                             target_status_code=302)
+        session.refresh_from_db()
+        self.assertEqual(session.status, "calculated", session.error_message)
         setup = WeldingSetup.objects.get(station=self.s1)
         self.assertEqual(setup.preprocesses, [{"name": "pickling", "time": [10, 30]}])
         self.assertEqual(setup.productivity[0]["value"], "low")
 
-        # Default criteria, all calculated: straight to the calculation
+        # Other criteria (step 2): calculated again
         self.client.get(reverse("dss_ui:criteria", kwargs={"token": session.token}))
         keys = ["kpi:Total production costs", "kpi:Scrap rate", "kpi:Recyclability",
                 "productivity:efficiency", "dpp:ProductModel.brand",
                 "dpp:Process.functional_flow", "dpp:DppDetails.compliance_documents"]
         response = self.client.post(reverse("dss_ui:criteria", kwargs={"token": session.token}),
                                     {"criteria": keys})
-        self.assertRedirects(response, reverse("dss_ui:calculate", kwargs={"token": session.token}))
-        self.client.post(reverse("dss_ui:calculate", kwargs={"token": session.token}))
+        self.assertRedirects(response, reverse("dss_ui:calculate", kwargs={"token": session.token}),
+                             target_status_code=302)
         session.refresh_from_db()
         self.assertEqual(session.status, "calculated", session.error_message)
         alt = session.alternatives.get(setup=setup)
@@ -290,7 +383,7 @@ class KamFlowTests(TestCase):
         alt.refresh_from_db()
         line = alt.production_line
 
-        # KAM 7: DPP data, prefilled from the user's defaults
+        # KAM 6: DPP data, prefilled from the user's defaults
         operator = Company.objects.get(name="Example Manufacturer GmbH", pk=self.s1.operator_id)
         DppDefaults.objects.create(user=self.user, gtin="1234567890123", credential_format="json_ld")
         url = reverse("dss_ui:dpp", kwargs={"token": session.token, "pk": alt.pk})
@@ -376,7 +469,8 @@ class PresentationTests(TestCase):
 
 
 class ThresholdPageTests(TestCase):
-    """Step 5.2 with PROMETHEE and a veto: thresholds are entered as percentages."""
+    """Step 4.2 with PROMETHEE and a veto: one table with indifference,
+    preference and veto thresholds, as percentages."""
 
     def setUp(self):
         user = make_user()
@@ -385,22 +479,41 @@ class ThresholdPageTests(TestCase):
             user=user, role="pd", status="calculated", scenario="random",
             method="promethee", weight_mode="flat", veto_type="hard")
         group = CritGroup.objects.create(session=self.session, name="Economic")
-        Criterion.objects.create(session=self.session, name="cost", group=group, direction="min")
-        self.url = reverse("dss_ui:preferences", kwargs={"token": self.session.token, "part": 2})
+        Criterion.objects.create(session=self.session, name="cost", group=group, direction="min", unit="EUR")
+        self.url = reverse("dss_ui:set-mcda", kwargs={"token": self.session.token, "part": 2})
 
-    def test_inputs_show_percent(self):
+    def test_one_table_with_three_columns(self):
         response = self.client.get(self.url)
-        self.assertContains(response, 'placeholder="e.g. 20-80"')
-        self.assertContains(response, '<span class="input-group-text">%</span>', count=2)
+        self.assertEqual([kind for kind, *_ in response.context["threshold_columns"]],
+                         ["indifference", "preference", "veto"])
+        self.assertContains(response, '<span class="input-group-text">%</span>', count=3)
+        self.assertContains(response, "<dt>Preference threshold</dt>", html=True)
+        self.assertNotContains(response, "Target")
+
+    def test_columns_follow_the_setup(self):
+        self.session.method, self.session.veto_type = "promethee_like", "no"
+        self.session.save()
+        response = self.client.get(self.url)
+        self.assertEqual([kind for kind, *_ in response.context["threshold_columns"]], ["indifference"])
+        # Random weights, simple method, no veto: nothing to set, so skipped
+        self.session.method = "simple"
+        self.session.save()
+        self.assertRedirects(self.client.get(self.url),
+                             reverse("dss_ui:set-mcda", kwargs={"token": self.session.token, "part": 1}))
 
     def test_invalid_percentages_are_shown(self):
-        response = self.client.post(self.url, {"threshold_cost": "20-5", "veto_cost": "1500"})
+        response = self.client.post(self.url, {"indifference_cost": "20", "preference_cost": "5",
+                                               "veto_cost": "1500"})
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "The first percentage must be")
+        self.assertContains(response, "Must be at least the indifference threshold")
         self.assertContains(response, "Percentages must be between 0 and 1000.")
 
     def test_valid_percentages_are_saved(self):
-        self.client.post(self.url, {"threshold_cost": "5-20", "veto_cost": "40"})
+        self.client.post(self.url, {"indifference_cost": "5", "preference_cost": "20", "veto_cost": "40"})
         self.session.refresh_from_db()
         self.assertEqual(self.session.thresholds, {"cost": [5, 20]})
         self.assertEqual(self.session.veto_thresholds, {"cost": 40})
+        # Shown again when coming back
+        initial = self.client.get(self.url).context["form"].initial
+        self.assertEqual((initial["indifference_cost"], initial["preference_cost"], initial["veto_cost"]),
+                         (5, 20, 40))

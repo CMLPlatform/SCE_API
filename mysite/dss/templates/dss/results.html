@@ -9,7 +9,7 @@
     <h1 class="page-title">{{ title }}</h1>
   </div>
   <div class="page-actions">
-    <a class="btn btn-outline-secondary" href="{% url 'dss_ui:preferences' token=session.token part=1 %}"><i class="bi bi-sliders" aria-hidden="true"></i>Change settings</a>
+    <a class="btn btn-outline-secondary" href="{% url 'dss_ui:set-mcda' token=session.token part=1 %}"><i class="bi bi-sliders" aria-hidden="true"></i>Change settings</a>
   </div>
 </div>
 {% include "partials/session_chips.html" %}
@@ -79,7 +79,11 @@
 {% for section in sections %}
 {% include "partials/section_header.html" with title=section.label %}
 
-{% if section.type == "scalar" %}
+{% if section.key == "decision_matrix" and rows %}
+{# The layout of step 3, without its inline forms #}
+<div class="mb-5">{% include "partials/performance_table.html" with editable=False %}</div>
+
+{% elif section.type == "scalar" %}
 <p class="fs-3 mb-5" style="font-variant-numeric: tabular-nums">{{ section.data }}</p>
 
 {% elif section.type == "series" %}

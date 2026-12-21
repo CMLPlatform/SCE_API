@@ -5,7 +5,7 @@ from django.test import TestCase
 import pandas as pd
 import pytest
 
-from ..kpi_calc import calculate_experiment_kpis, calculate_kpis, lookup
+from ..kpi_calc import _build_sections, calculate_experiment_kpis, calculate_kpis, format_number, lookup
 from ..models import Criterion, DecisionMatrix, McdaSession
 from .helpers import create_experiment
 
@@ -243,3 +243,23 @@ class RoleTests(TestCase):
         from ..kpi_calc import calculate_kpis, pd_kpi_input
         data = [pd_kpi_input(create_experiment(experimentId=n).as_kpi_input()) for n in (40, 41)]
         self.assertEqual(calculate_kpis(data, role="pd").role, McdaSession.Role.PD)
+
+
+class FormatNumberTests(TestCase):
+    def test_three_significant_digits_without_exponent(self):
+        cases = {12345.678: "12,346", 1.2345: "1.23", 0.0012345: "0.00123", 123.45: "123",
+                 -0.5: "-0.500", 0.0: "0", 2.0: "2", 1234567: "1,234,567"}
+        for value, text in cases.items():
+            self.assertEqual(format_number(value), text, value)
+
+    def test_missing_values_give_a_dash(self):
+        import numpy as np
+        for value in (None, float("nan"), np.nan):
+            self.assertEqual(format_number(value), "–")
+
+    def test_sections_have_keys_and_dashes_on_the_diagonal(self):
+        import numpy as np
+        prefs = pd.DataFrame([[np.nan, 0.25], [0.75, np.nan]], index=["A", "B"], columns=["A", "B"])
+        sections = _build_sections({"pairwise_prefs": prefs})
+        self.assertEqual(sections[0]["key"], "pairwise_prefs")
+        self.assertEqual(sections[0]["data"]["rows"], [("A", ["–", "0.250"]), ("B", ["0.750", "–"])])

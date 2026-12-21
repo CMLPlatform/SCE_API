@@ -42,6 +42,11 @@ class WeightField(forms.Field):
             raise forms.ValidationError("Value must be positive.")
         return v
 
+    def prepare_value(self, value):
+        if isinstance(value, (list, tuple)):
+            return ", ".join(f"{v:g}" for v in value)
+        return value
+
 
 class PositiveFloatField(forms.FloatField):
     def clean(self, value):
@@ -63,31 +68,6 @@ class PercentField(PositiveFloatField):
     """A single percentage, 0-1000. Empty means 0."""
     def clean(self, value):
         return _check_percentage(super().clean(value))
-
-
-class PercentPairField(forms.Field):
-    """
-    A pair of percentages, e.g. indifference and preference thresholds:
-    "20-80" or "50, 200", with 0 <= lo <= hi <= 1000.
-    Returns tuple[float, float]; empty means (0, 0).
-    """
-    widget = forms.TextInput(attrs={"placeholder": "e.g. 20-80"})
-
-    def to_python(self, value):
-        if not value or not value.strip():
-            return (0.0, 0.0)
-        parts = value.split(",") if "," in value else value.split("-")
-        if len(parts) != 2:
-            raise forms.ValidationError("Give two percentages, e.g. 50-200.")
-        try:
-            lo, hi = (float(part.strip()) for part in parts)
-        except ValueError:
-            raise forms.ValidationError("Give two percentages, e.g. 50-200.")
-        _check_percentage(lo)
-        _check_percentage(hi)
-        if lo > hi:
-            raise forms.ValidationError("The first percentage must be the smallest.")
-        return (lo, hi)
 
 
 class OrderingEntryField(forms.Field):
@@ -165,23 +145,28 @@ class QualitativeValueField(ValueField):
 
 
 # ------------------------------------------------------------------
-# UI step 3: values that the calculation cannot provide
+# UI step 3: values that the calculation cannot provide, entered in the
+# performance matrix
 # ------------------------------------------------------------------
 
 class MissingValuesForm(forms.Form):
     """One field per (criterion, alternative) pair the user must fill in:
     manual criteria, and quality or productivity parameters that some
-    experiments or setups lack. Binary criteria get a yes/no choice."""
+    experiments or setups lack. Binary criteria get a yes/no choice.
+    With `criterion`, only the fields of that criterion (one matrix row)."""
     BINARY_CHOICES = [("", "—"), ("1", "Present"), ("0", "Missing")]
     BOOLEAN_CHOICES = [("", "—"), ("1", "Yes"), ("0", "No")]
 
-    def __init__(self, session: McdaSession, *args, **kwargs):
+    def __init__(self, session: McdaSession, *args, criterion=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.session = session
         self.alternatives = list(session.alternatives.order_by("pk"))
         catalogue = entries_by_key(session.role, self.alternatives)
         rows = {}
-        for criterion, alternative in missing_cells(session):
+        cells = missing_cells(session)
+        if criterion is not None:
+            cells = [(c, alt) for c, alt in cells if c.pk == criterion.pk]
+        for criterion, alternative in cells:
             name = f"value_{criterion.pk}_{alternative.pk}"
             initial = alternative.values.get(criterion.name)
             entry = catalogue.get(criterion.key, {})
@@ -262,15 +247,25 @@ class WeightsThresholdsForm(forms.Form):
     All fields are optional at the Django level; required-ness is
     enforced in clean() based on the session context.
 
-    Saved to: session.group_weights, .local_weights, .thresholds,
-              .veto_thresholds, .penalty_factor
+    Thresholds are percentages, per criterion: indifference (PROMETHEE-like
+    and PROMETHEE), preference (PROMETHEE) and veto (with a veto).
+
+    Saved to: session.group_weights, .local_weights, .criterion_weights,
+              .thresholds, .veto_thresholds, .penalty_factor
     """
+    # Threshold kinds in table order: (field prefix, applies to session)
+    THRESHOLDS = (
+        ("indifference", lambda s: s.method in ("promethee_like", "promethee")),
+        ("preference", lambda s: s.method == "promethee"),
+        ("veto", lambda s: s.veto_type not in (None, "no")),
+    )
 
     def __init__(self, session: McdaSession, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.session = session
-        criteria = list(session.criteria.values_list("name", flat=True))
+        self.criteria = list(session.criteria.values_list("name", flat=True))
         self.groups = used_group_names(session)
+        self.weight_range = (session.scenario or "").startswith("bounded")
 
         if session.scenario != "random":
             # -- group_weights: weight_mode in {group, hierarchical} -----
@@ -282,28 +277,17 @@ class WeightsThresholdsForm(forms.Form):
 
             # -- local_weights: weight_mode in hierarchical, flat --------
             if session.weight_mode in ("hierarchical", "flat"):
-                for criterion in criteria:
+                for criterion in self.criteria:
                     self.fields[f"local_weight_{criterion}"] = WeightField(
                         label=f"Criterion weight — {criterion}", required=False
                     )
 
-        # -- thresholds: always, shape depends on method --------------
-        for criterion in criteria:
-            if session.method == "promethee":
-                self.fields[f"threshold_{criterion}"] = PercentPairField(
-                    label=f"Threshold — {criterion} (indifference, preference %)",
-                    required=False,
-                )
-            else:
-                self.fields[f"threshold_{criterion}"] = PercentField(
-                    label=f"Threshold — {criterion} (%)", required=False
-                )
-
-        # -- veto_thresholds: veto_type != "no" -----------------------
-        if session.veto_type != "no":
-            for criterion in criteria:
-                self.fields[f"veto_{criterion}"] = PercentField(
-                    label=f"Veto threshold — {criterion} (%)", required=False
+        # -- thresholds, as % -----------------------------------------
+        self.threshold_kinds = [kind for kind, applies in self.THRESHOLDS if applies(session)]
+        for kind in self.threshold_kinds:
+            for criterion in self.criteria:
+                self.fields[f"{kind}_{criterion}"] = PercentField(
+                    label=f"{kind.capitalize()} threshold — {criterion} (%)", required=False
                 )
 
         # -- penalty_factor: veto_type == "soft" ----------------------
@@ -311,6 +295,47 @@ class WeightsThresholdsForm(forms.Form):
             self.fields["penalty_factor"] = PositiveFloatField(
                 label="Penalty factor", required=False
             )
+
+    def initial_from(self, values: dict) -> None:
+        """Fill the initial values from saved settings: McdaSession fields
+        (see McdaDefaults.SETTINGS_FIELDS). Only the current criteria and
+        groups are used; values are converted to the shape of the fields."""
+        def weight(value):
+            if value is None:
+                return None
+            if self.weight_range:
+                return list(value) if isinstance(value, (list, tuple)) else [value, value]
+            return sum(value) / 2 if isinstance(value, (list, tuple)) else value
+
+        group_weights = values.get("group_weights") or {}
+        criterion_weights = values.get("criterion_weights") or {}
+        local_weights = {}
+        for weights in (values.get("local_weights") or {}).values():
+            local_weights.update(weights)
+        thresholds = values.get("thresholds") or {}
+        vetoes = values.get("veto_thresholds") or {}
+
+        initial = {}
+        for group in self.groups:
+            initial[f"group_weight_{group}"] = weight(group_weights.get(group))
+        for criterion in self.criteria:
+            if self.session.weight_mode == "hierarchical":
+                # Within a group, flat weights have the same ratios
+                local = local_weights.get(criterion, criterion_weights.get(criterion))
+            else:
+                local = criterion_weights.get(criterion)
+            initial[f"local_weight_{criterion}"] = weight(local)
+            threshold = thresholds.get(criterion)
+            if isinstance(threshold, (list, tuple)):
+                initial[f"indifference_{criterion}"], initial[f"preference_{criterion}"] = threshold
+            elif threshold is not None:
+                initial[f"indifference_{criterion}"] = threshold
+            initial[f"veto_{criterion}"] = vetoes.get(criterion)
+        initial["penalty_factor"] = values.get("penalty_factor")
+        self.initial.update({
+            name: value for name, value in initial.items()
+            if name in self.fields and value is not None
+        })
 
     def clean(self):
         cleaned = super().clean()
@@ -325,17 +350,32 @@ class WeightsThresholdsForm(forms.Form):
                             "Required when weight mode is group or hierarchical."
                         )
             if session.weight_mode in ("hierarchical", "flat"):
-                for name in session.criteria.values_list("name", flat=True):
+                for name in self.criteria:
                     if not cleaned.get(f"local_weight_{name}"):
                         self.add_error(
                             f"local_weight_{name}",
                             "Required for hierarchical weighting."
                         )
 
-        if session.veto_type != "no":
-            for name in session.criteria.values_list("name", flat=True):
+        if "veto" in self.threshold_kinds:
+            for name in self.criteria:
                 if cleaned.get(f"veto_{name}") is None:
                     self.add_error(f"veto_{name}", "Required when veto is active.")
+
+        # Thresholds must increase: indifference <= preference <= veto
+        for name in self.criteria:
+            lower = None  # (kind, value) of the largest threshold so far
+            for kind in self.threshold_kinds:
+                value = cleaned.get(f"{kind}_{name}")
+                if value is None:
+                    continue
+                if lower is not None and value < lower[1]:
+                    self.add_error(
+                        f"{kind}_{name}",
+                        f"Must be at least the {lower[0]} threshold ({lower[1]:g}%)."
+                    )
+                else:
+                    lower = (kind, value)
 
         if session.veto_type == "soft" and cleaned.get("penalty_factor") is None:
             self.add_error("penalty_factor", "Required for soft veto.")
@@ -345,7 +385,7 @@ class WeightsThresholdsForm(forms.Form):
     def save(self, session: McdaSession) -> None:
         """Normalize the weights and save them as session attributes."""
         d = self.cleaned_data
-        criteria = list(session.criteria.values_list("name", flat=True))
+        criteria = self.criteria
 
         if session.scenario != "random":
             def maybe_normalize(weights: dict, session: McdaSession):
@@ -374,10 +414,18 @@ class WeightsThresholdsForm(forms.Form):
                 crit_weights = {c: d[f"local_weight_{c}"] for c in criteria}
                 session.criterion_weights = maybe_normalize(crit_weights, session)
 
-        # Percentages: PercentField or PercentPairField (PROMETHEE)
-        session.thresholds = {c: d[f"threshold_{c}"] for c in criteria}
+        # Percentages: (indifference, preference) for PROMETHEE, indifference
+        # for PROMETHEE-like, 0 for simple (not used)
+        if session.method == "promethee":
+            session.thresholds = {
+                c: (d[f"indifference_{c}"], d[f"preference_{c}"]) for c in criteria
+            }
+        elif session.method == "promethee_like":
+            session.thresholds = {c: d[f"indifference_{c}"] for c in criteria}
+        else:
+            session.thresholds = {c: 0.0 for c in criteria}
 
-        if session.veto_type != "no":
+        if "veto" in self.threshold_kinds:
             session.veto_thresholds = {c: d[f"veto_{c}"] for c in criteria}
 
         if session.veto_type == "soft":
@@ -411,7 +459,9 @@ class SamplingConfigForm(forms.Form):
             label="Number of samples", min_value=1, required=False
         )
 
-        if session.scenario != "random":
+        # Ranks: only the ordered scenarios use them (see mcda.get_active_constraints)
+        self.use_ranks = (session.scenario or "").endswith("ordered")
+        if self.use_ranks:
             # -- group ranks -----
             if session.weight_mode in ("group", "hierarchical"):
                 for group in groups:
@@ -433,6 +483,21 @@ class SamplingConfigForm(forms.Form):
                         label=criterion.name, required=False,
                         min_value=1, max_value=n_crit,
                     )
+
+    def initial_from(self, values: dict) -> None:
+        """Fill the initial values from saved settings (McdaSession fields)."""
+        initial = {"n_samples": values.get("n_samples")}
+        for group, rank in (values.get("group_ranks") or {}).items():
+            initial[f"group_rank_{group}"] = rank
+        for criterion, rank in (values.get("crit_ranks") or {}).items():
+            initial[f"rank_{criterion}"] = rank
+        for group, ranks in (values.get("local_ranks") or {}).items():
+            for criterion, rank in ranks.items():
+                initial[f"rank_{group}_{criterion}"] = rank
+        self.initial.update({
+            name: value for name, value in initial.items()
+            if name in self.fields and value is not None
+        })
 
     def clean(self):
         cleaned = super().clean()

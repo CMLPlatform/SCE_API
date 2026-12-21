@@ -1,0 +1,107 @@
+{% load dss_tags %}{% comment %}
+  Partial: performance_table.html — the performance matrix (step 3, and the
+  results of step 5). One row per criterion, grouped; cells coloured from
+  red (worst) to green (best).
+  Variables:
+    rows         — from ui_views.matrix_rows
+    alternatives — the session's alternatives, in the order of the cells
+    editable     — True: rows with values to enter open an inline form
+{% endcomment %}
+{% if editable %}<datalist id="qualitative-options"><option value="low"><option value="medium"><option value="high"></datalist>{% endif %}
+<div class="table-card mb-4">
+  <div class="table-responsive">
+    <table class="table table-sce align-middle performance-matrix">
+      <thead>
+        <tr>
+          <th scope="col">Criterion</th>
+          <th scope="col" class="text-center">Target</th>
+          {% for alternative in alternatives %}<th scope="col" class="num">{{ alternative.name|break_before_on }}</th>{% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% regroup rows by criterion.group as groups %}
+        {% for group in groups %}
+        <tr><th scope="rowgroup" colspan="100" class="bg-light small text-uppercase text-secondary">{{ group.grouper }}</th></tr>
+        {% for row in group.list %}
+        {% with pk=row.criterion.pk %}
+        <tr id="crit-{{ pk }}"{% if editable and row.editable %} class="matrix-editable" role="button" tabindex="0" data-form-row="crit-{{ pk }}-form" aria-controls="crit-{{ pk }}-form" aria-expanded="{{ row.errors|yesno:'true,false' }}" title="Click to enter the values"{% endif %}>
+          <th scope="row" class="fw-normal">
+            {{ row.criterion.name }}{% if row.criterion.unit %} <span class="text-secondary small">({{ row.criterion.unit }})</span>{% endif %}
+            {% if editable and row.missing %}<span class="badge rounded-pill text-bg-warning ms-1">enter values</span>
+            {% elif editable and row.editable %}<i class="bi bi-pencil text-secondary small ms-1" aria-hidden="true"></i>{% endif %}
+          </th>
+          <td class="text-center small text-secondary">
+            {% if row.binary %}{% if row.criterion.direction == "min" %}✗{% else %}✓{% endif %}{% elif row.criterion.direction == "min" %}lower{% elif row.criterion.direction == "max" %}higher{% else %}≈ {{ row.criterion.direction }}{% endif %}
+          </td>
+          {% for cell in row.cells %}
+          {% if cell.value is None %}
+          <td class="num matrix-empty"><span class="visually-hidden">no value</span></td>
+          {% else %}
+          <td class="num{% if cell.best %} fw-semibold{% endif %}"{% if cell.hue is not None %} style="background-color: hsl({{ cell.hue }}, 65%, 88%)"{% endif %}{% if cell.uncertain %} title="Uncertain: {{ cell.text }}"{% endif %}>
+            {{ cell.text }}
+          </td>
+          {% endif %}
+          {% endfor %}
+        </tr>
+        {% if editable and row.editable %}
+        <tr id="crit-{{ pk }}-form" class="matrix-form-row"{% if not row.errors %} hidden{% endif %}>
+          <td colspan="2">
+            <form id="crit-{{ pk }}-values" method="post" class="d-flex flex-wrap align-items-center gap-2">
+              {% csrf_token %}
+              <input type="hidden" name="criterion" value="{{ pk }}">
+              <span class="small text-secondary w-100">{% if row.binary %}Choose per alternative.{% else %}Enter a number, or a range <code>min, max</code> if you are uncertain.{% endif %}</span>
+              <button type="submit" class="btn btn-sm btn-primary">Save</button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" data-close-row="crit-{{ pk }}">Cancel</button>
+            </form>
+          </td>
+          {% for input in row.inputs %}
+          {% with cell=input.field %}
+          <td>
+            {% if cell %}
+            {% if row.binary %}
+            <select form="crit-{{ pk }}-values" class="form-select form-select-sm{% if cell.errors %} is-invalid{% endif %}" name="{{ cell.html_name }}" id="{{ cell.id_for_label }}" aria-label="{{ row.criterion.name }}, {{ input.alternative.name }}" required>
+              {% for value, label in cell.field.choices %}<option value="{{ value }}"{% if cell.value|stringformat:"s" == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+            {% else %}
+            <input form="crit-{{ pk }}-values" type="text" class="form-control form-control-sm{% if cell.errors %} is-invalid{% endif %}" name="{{ cell.html_name }}" id="{{ cell.id_for_label }}" value="{{ cell.value|default_if_none:'' }}" placeholder="{{ cell.field.widget.attrs.placeholder }}"{% if cell.field.widget.attrs.list %} list="{{ cell.field.widget.attrs.list }}"{% endif %} aria-label="{{ row.criterion.name }}, {{ input.alternative.name }}" style="min-width: 110px" required>
+            {% endif %}
+            {% if cell.errors %}<div class="invalid-feedback">{{ cell.errors|join:", " }}</div>{% endif %}
+            {% else %}<span class="text-secondary small">calculated</span>{% endif %}
+          </td>
+          {% endwith %}
+          {% endfor %}
+        </tr>
+        {% endif %}
+        {% endwith %}
+        {% endfor %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% if editable %}
+<script>
+  /* Open and close the inline forms of the performance matrix */
+  (function () {
+    function toggle(row, open) {
+      const formRow = document.getElementById(row.dataset.formRow);
+      open = open === undefined ? formRow.hidden : open;
+      formRow.hidden = !open;
+      row.setAttribute("aria-expanded", open);
+      if (open) formRow.querySelector("input:not([type=hidden]), select")?.focus();
+    }
+    document.querySelectorAll("tr[data-form-row]").forEach(row => {
+      row.addEventListener("click", () => toggle(row));
+      row.addEventListener("keydown", e => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(row); }
+      });
+    });
+    document.querySelectorAll("[data-close-row]").forEach(button => {
+      button.addEventListener("click", () => toggle(document.getElementById(button.dataset.closeRow), false));
+    });
+    // Open the row in the link (#crit-<pk>) after saving
+    const target = location.hash && document.querySelector(`tr${location.hash}[data-form-row]`);
+    if (target && target.querySelector(".badge")) toggle(target, true);
+  })();
+</script>
+{% endif %}

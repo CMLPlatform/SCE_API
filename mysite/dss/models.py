@@ -521,3 +521,34 @@ class DppDefaults(models.Model):
         for f in self.PUBLISHER_FIELDS:
             setattr(self, f, getattr(publisher, f))
         self.save()
+
+
+class McdaDefaults(models.Model):
+    """Per-user MCDA settings of the last saved preferences (UI step 4),
+    offered again in the user's next decision sessions."""
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="mcda_defaults")
+    values = models.JSONField(default=dict, blank=True)  # {McdaSession field: value}
+    updated_at = models.DateTimeField(auto_now=True)
+
+    # McdaSession fields that are copied
+    SETTINGS_FIELDS = (
+        "scenario", "method", "weight_mode", "veto_type",
+        "group_weights", "local_weights", "criterion_weights",
+        "thresholds", "veto_thresholds", "penalty_factor",
+        "n_samples", "group_ranks", "local_ranks", "crit_ranks",
+    )
+
+    class Meta:
+        verbose_name_plural = "MCDA defaults"
+
+    def __str__(self):
+        return f"MCDA defaults of {self.user}"
+
+    def get(self, name: str, default=None):
+        value = self.values.get(name)
+        return default if value is None else value
+
+    def update_from(self, session: "McdaSession", fields=SETTINGS_FIELDS) -> None:
+        """Copy `fields` of `session`; the other settings are kept."""
+        self.values = {**self.values, **{f: getattr(session, f) for f in fields}}
+        self.save()

@@ -150,6 +150,41 @@ class PercentageThresholdTests(TestCase):
         self.assertFalse(veto_is_triggered("cheap", "expensive", df, directions, {"cost": 25}))
 
 
+class PairwiseDiagonalTests(TestCase):
+    """An alternative is not compared with itself: NaN on the diagonal of the
+    pairwise matrices, without changing the net flows."""
+
+    def config(self, scenario, **extra):
+        df = pd.DataFrame(
+            [[1.0, 5.0], [2.0, 3.0], [3.0, 4.0]],
+            index=["A", "B", "C"], columns=["cost", "quality"],
+        ).map(UncertainValue)
+        return McdaConfig(
+            df=df, directions={"cost": "min", "quality": "max"}, scenario=scenario,
+            method="simple", weight_mode="equal", groups={"All": ["cost", "quality"]},
+            thresholds={"cost": UncertainValue(0), "quality": UncertainValue(0)},
+            n_samples=20, **extra,
+        )
+
+    def test_pairwise_preferences(self):
+        results, _, _ = mcda(self.config("deterministic"))
+        plt.close("all")
+        prefs = results["pairwise_prefs"]
+        self.assertTrue(np.isnan(np.diag(prefs.to_numpy())).all())
+        self.assertFalse(np.isnan(prefs.to_numpy()[~np.eye(3, dtype=bool)]).any())
+        flows = results["net_flow_scores"]
+        self.assertAlmostEqual(flows["NFS (phi)"].sum(), 0)
+        np.testing.assert_allclose(flows.loc[prefs.index, "FOR (phi+)"], prefs.sum(axis=1))
+
+    def test_outranking_probabilities(self):
+        results, _, _ = mcda(self.config("random"))
+        plt.close("all")
+        outrank = results["outrank_probability"]
+        self.assertTrue(np.isnan(np.diag(outrank.to_numpy())).all())
+        off_diagonal = outrank.to_numpy()[~np.eye(3, dtype=bool)]
+        self.assertTrue(((off_diagonal >= 0) & (off_diagonal <= 1)).all())
+
+
 class McdaTest(TestCase):
     """
     Class for testing an MCDA request,

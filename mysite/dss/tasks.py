@@ -1,5 +1,5 @@
-"""Calculation of a DSS session's decision matrix (UI step 4), run in a
-background thread: KPIs (4a), supply chain (4b) and LCA (4c) per alternative.
+"""Calculation of a DSS session's decision matrix (UI step 3), run in a
+background thread: KPIs (3a), supply chain (3b) and LCA (3c) per alternative.
 
 Progress is stored on McdaSession.progress, so the browser can poll it.
 A thread dies with its process (e.g. when runserver reloads); the status
@@ -169,7 +169,11 @@ def calculate_session(session) -> None:
         values = {}
         for criterion in criteria:
             if not alternative_has_value(criterion, alt):
-                value = old_values.get(criterion.name)  # Entered by the user (step 3)
+                # Entered by the user in the performance matrix (step 3); may be missing yet
+                value = old_values.get(criterion.name)
+                if value is not None:
+                    values[criterion.name] = value
+                continue
             elif criterion.source == "kpi":
                 value = kpis.get(criterion.name)
             elif criterion.source == "lca":
@@ -181,8 +185,8 @@ def calculate_session(session) -> None:
                 value = old_values.get(criterion.name)
             if value is None:
                 raise CalculationError(
-                    f"{alt.name} has no value for '{criterion.name}'. "
-                    f"Enter it in step 3, or deselect the criterion."
+                    f"{alt.name} has no value for '{criterion.name}': "
+                    f"deselect the criterion in step 2."
                 )
             values[criterion.name] = _jsonable(value)
         alt.kpis = {name: _jsonable(value) for name, value in kpis.items()}

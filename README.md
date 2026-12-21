@@ -447,14 +447,15 @@ After logging in, open **Decision support** in the menu (`/dss/app/`). The welco
 | Step | Process developer | Key account manager |
 | --- | --- | --- |
 | 1 | Select experiments (grouped by weld length and materials) | Add stations, or copy them to other locations; build welding setups |
-| 2 | Select criteria from the catalogue | Idem |
-| 3 | Enter the values the calculation cannot provide | Idem |
-| 4 | Calculate KPIs, supply chain model and carbon footprint; performance matrix | Calculate KPIs, supply chain model and full LCA; performance matrix |
-| 5 | MCDA preferences (3 steps) | Idem |
-| 6 | Results; recommend experiments to KAM | Results; create a DPP for a setup |
-| 7 | | Enter DPP details (saved as your defaults), then publish |
+| 2 | Optional: Select criteria to inform the decision | Idem |
+| 3 | Calculate KPIs; show performance matrix | Idem |
+| 4 | MCDA preferences (4.1 setup, 4.2 weights and thresholds, 4.3 sampling) | Idem |
+| 5 | Results; recommend experiments to KAM | Results; create a DPP for a setup |
+| 6 | | Enter DPP details, then publish |
 
-Step 4 runs in the background; the page shows its progress. The life cycle assessment takes about a minute and a half per alternative.
+Step 3 runs in the background; the page shows its progress. It will create a supply chain model and conduct a life cycle assessment (LCA) to calculate the carbon footprint (for PD) and other impacts (KAM). The LCA takes about a minute and a half per alternative. In the performance matrix, rows marked "enter values" lack values that the calculation cannot provide, for example manual criteria. Click a row to enter its values; step 4 opens when every row is complete.
+
+Step 4 saves your MCDA settings as your defaults (`McdaDefaults`). Your next decisions start 4.1 with your last choices, and 4.2 has **Apply previous settings** to fill in your last weights and thresholds for the same criteria. **Reset** sets the importance blocks back to equal. The thresholds in 4.2 are in one table: indifference, preference and veto, as far as the chosen setup uses them.
 
 - **Criteria catalogue**: `mysite/dss/data/criteria_catalogue.json`. Regenerate it after changing the dpp models with `python manage.py runscript make_criteria_catalogue`. You can make manual changes to `type`, `label`, `enabled`, `roles`, `unit` and `description`, and this won't be overwritten. Entries are grouped (`groups[].name` is the heading in step 2) and have these keys:
 
@@ -472,7 +473,7 @@ Step 4 runs in the background; the page shows its progress. The life cycle asses
   | `field_type` | DPP-only: the kind of field: `boolean`, `number`, `text`, `link`, `date`, `file`, `data` (JSON) or `count` (number of linked objects). |
 
 - **Background processes**: `mysite/dss/data/background_links.json` links the materials, consumables and electricity of a welding supply chain to Brightway activities, per background database. Add an entry when you use a new material or consumable. Entries marked `"proxy": true` are stand-ins. Only the block of the database set by `LCA_BACKGROUND` is used.
-  - **Composites.** An entry with `"inputs"` combines several activities, for example "Steel sheets" = low-alloyed steel + sheet rolling. Step 4 builds it once in the Brightway database `dss-composites-<background database>` and rebuilds it when the entry changes.
+  - **Composites.** An entry with `"inputs"` combines several activities, for example "Steel sheets" = low-alloyed steel + sheet rolling. Step 3 builds it once in the Brightway database `dss-composites-<background database>` and rebuilds it when the entry changes.
   - **Other databases.** An entry may name its own `"database"`; `{input}` in its name stands for the input name.
   - **Gases** are converted from m3 to kg at normal conditions (0 °C, 1.01325 bar; DIN 1343). Flow meters that give litres at 15 or 20 °C overestimate the mass by 5–7 %. Cylinder supply is not included.
   - **Remaining proxies:** AISI 316 uses chromium steel 18/8 (AISI 304, without molybdenum), and the aluminium filler wire uses the AlMg3 alloy without wire drawing. In the BAFU block, cast and wrought aluminium also use AlMg3, and hot-rolled low-alloyed steel uses the steel without hot rolling. Processing losses are not included.

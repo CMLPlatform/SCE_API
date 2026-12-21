@@ -24,7 +24,7 @@ from .mcda import McdaConfig, WeightConstraints, mcda, ranking_to_pairwise
 from .models import (
     McdaSession, DecisionMatrix, Criterion, CritGroup, Results, ResultPlot, WeldingSetup,
 )
-from .ui_views import ROLES, steps
+from .ui_views import ROLES, matrix_rows, steps
 from .kpi_calc import (
     RESULT_NAMES,
     lookup, qual_to_val, PD_STATION_DEFAULTS, pd_kpi_input,
@@ -165,6 +165,8 @@ class McdaResultsView(DetailView):
         if session.user_id:
             context["alternatives"] = session.alternatives.select_related(
                 "experiment", "production_line").order_by("pk")
+            # The performance matrix in the layout of step 3
+            context["rows"] = matrix_rows(session)
         return context
 
 
