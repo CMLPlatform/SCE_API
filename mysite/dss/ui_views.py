@@ -50,7 +50,9 @@ DEFAULT_CRITERIA = {
             "kpi:Maintenance costs", "kpi:Production cycle time", "kpi:Product carbon footprint",
             "kpi:Scrap rate", "kpi:Recyclability"],
 }
-DONE = (McdaSession.Status.CALCULATED, McdaSession.Status.COMPLETE)
+# The matrix is calculated; with results (COMPLETE) and a decision (DECIDED)
+DONE = (McdaSession.Status.CALCULATED, McdaSession.Status.COMPLETE, McdaSession.Status.DECIDED)
+HAS_RESULTS = (McdaSession.Status.COMPLETE, McdaSession.Status.DECIDED)
 
 
 def get_user_session(request, token) -> McdaSession:
@@ -560,8 +562,8 @@ class PerformanceMatrixView(UiContextMixin, View):
         if not form.is_valid():
             return self.render_page(request, session, form)
         form.save()
-        if session.status == McdaSession.Status.COMPLETE:
-            # The results no longer match the matrix
+        if session.status in HAS_RESULTS:
+            # The results (and a decision based on them) no longer match the matrix
             session.status = McdaSession.Status.CALCULATED
             session.save(update_fields=["status"])
         messages.success(request, f"Saved the values of '{criterion.name}'.")
@@ -672,6 +674,15 @@ def sampling_context(session) -> dict:
     }
 
 
+def decision_status(session) -> str:
+    """The status of a session with results: DECIDED while PD recommends one
+    of its experiments, else COMPLETE (KAM decides again by starting a DPP)."""
+    if session.role == McdaSession.Role.PD and session.alternatives.filter(
+            experiment__recommended=True).exists():
+        return McdaSession.Status.DECIDED
+    return McdaSession.Status.COMPLETE
+
+
 def run_mcda(session) -> None:
     """Run the MCDA of `session` and store its Results and plots.
     Also deletes expired Results of all sessions.
@@ -692,7 +703,7 @@ def run_mcda(session) -> None:
         ResultPlot.objects.bulk_create(
             ResultPlot(results=result, name=name, svg=svg) for name, svg in svgs.items()
         )
-        session.status = McdaSession.Status.COMPLETE
+        session.status = decision_status(session)
         session.save(update_fields=["status"])
 
 
@@ -847,6 +858,9 @@ class RecommendView(LoginRequiredMixin, View):
             raise Http404("This alternative has no experiment.")
         experiment.recommended = request.POST.get("recommended") == "1"
         experiment.save(update_fields=["recommended"])
+        if session.status in HAS_RESULTS:
+            session.status = decision_status(session)
+            session.save(update_fields=["status"])
         state = "recommended" if experiment.recommended else "no longer recommended"
         messages.success(request, f"{experiment} is {state} for key account managers.")
         return redirect("results", token=session.token)
@@ -908,6 +922,10 @@ class DppMetadataView(UiContextMixin, View):
             session, alternative, line = self.objects(request, token, pk)
         except _Redirect as r:
             return redirect(r.url)
+        if session.status == McdaSession.Status.COMPLETE:
+            # "Create DPP" on the results page: KAM chose this setup
+            session.status = McdaSession.Status.DECIDED
+            session.save(update_fields=["status"])
         return self.render_page(request, session, alternative, self.forms(request, line))
 
     def post(self, request, token, pk):

@@ -46,7 +46,7 @@
           <td>{{ s.alternatives.count }}</td>
           <td>{{ s.get_status_display }}</td>
           <td class="text-end text-nowrap">
-            {% if s.status == "complete" %}
+            {% if s.status == "complete" or s.status == "decided" %}
             <a class="btn btn-sm btn-outline-primary" href="{% url 'results' token=s.token %}">Results</a>
             {% elif s.status == "calculated" %}
             <a class="btn btn-sm btn-outline-primary" href="{% url 'dss_ui:matrix' token=s.token %}">Matrix</a>

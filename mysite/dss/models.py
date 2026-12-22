@@ -223,6 +223,7 @@ class McdaSession(models.Model):
         CALCULATED  = "calculated"   # decision matrix complete
         FAILED      = "failed"       # background calculation failed
         COMPLETE    = "complete"     # mcda() has run
+        DECIDED     = "decided", "Decision made"  # PD recommended an experiment / KAM started DPP
 
     class Scenario(models.TextChoices):
         DETERMINISTIC   = "deterministic"
@@ -253,7 +254,7 @@ class McdaSession(models.Model):
 
     # Random ID used in links, so sessions cannot be found by counting
     token       = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
-    status      = models.CharField(max_length=11, choices=Status, default=Status.DRAFT)
+    status      = models.CharField(max_length=13, choices=Status, default=Status.DRAFT)
     created_at  = models.DateTimeField(auto_now_add=True)
     role        = models.CharField(max_length=3, choices=Role, default=Role.PD, help_text="Role of the user in this session")
     user        = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, null=True, blank=True, related_name="mcda_sessions")
@@ -454,12 +455,14 @@ class Results(models.Model):
     @classmethod
     def delete_expired(cls) -> int:
         """Delete Results (and their plots) older than LIFETIME. Their sessions
-        go back to CALCULATED, so the user can run the MCDA again.
+        go back to CALCULATED (also when DECIDED), so the user can run the
+        MCDA again.
         Returns the number of deleted Results."""
         expired = cls.objects.filter(computed_at__lt=timezone.now() - cls.LIFETIME)
         with transaction.atomic():
             McdaSession.objects.filter(
-                results__in=expired, status=McdaSession.Status.COMPLETE
+                results__in=expired,
+                status__in=(McdaSession.Status.COMPLETE, McdaSession.Status.DECIDED),
             ).update(status=McdaSession.Status.CALCULATED)
             _, per_model = expired.delete()
         return per_model.get(cls._meta.label, 0)

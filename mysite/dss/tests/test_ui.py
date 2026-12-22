@@ -155,6 +155,16 @@ class PdFlowTests(TestCase):
                          {"recommended": "1"})
         self.e1.refresh_from_db()
         self.assertTrue(self.e1.recommended)
+        session.refresh_from_db()
+        self.assertEqual(session.status, "decided")
+        self.assertContains(self.client.get(reverse("dss_ui:welcome")), "Decision made")
+        # Withdrawn: no recommended experiment left, so no decision
+        self.client.post(reverse("dss_ui:recommend", kwargs={"token": session.token, "pk": alt.pk}),
+                         {"recommended": "0"})
+        session.refresh_from_db()
+        self.assertEqual(session.status, "complete")
+        self.client.post(reverse("dss_ui:recommend", kwargs={"token": session.token, "pk": alt.pk}),
+                         {"recommended": "1"})
 
         # Changing a value afterwards: the results no longer match
         self.enter_values(session, weight, ["5", "3.5, 4.5"])
@@ -387,8 +397,11 @@ class KamFlowTests(TestCase):
         operator = Company.objects.get(name="Example Manufacturer GmbH", pk=self.s1.operator_id)
         DppDefaults.objects.create(user=self.user, gtin="1234567890123", credential_format="json_ld")
         url = reverse("dss_ui:dpp", kwargs={"token": session.token, "pk": alt.pk})
-        response = self.client.get(url)
+        McdaSession.objects.filter(pk=session.pk).update(status="complete")  # As after the MCDA
+        response = self.client.get(url)  # "Create DPP" on the results page
         self.assertEqual(response.context["publisher_form"].initial["gtin"], "1234567890123")
+        session.refresh_from_db()
+        self.assertEqual(session.status, "decided")
         data = {
             "pub-amount": 3, "pub-gtin": "1234567890123", "pub-issuer": operator.pk,
             "pub-reo": operator.pk, "pub-version": "1.0", "pub-language": "EN",

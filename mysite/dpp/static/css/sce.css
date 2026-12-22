@@ -153,15 +153,18 @@ body.app { background: #fff; }
 .search-box .form-control { padding-left: 36px; }
 
 /* Tables in a bordered card */
-.table-card { border: 1px solid var(--sce-line); border-radius: 8px; background: #fff; overflow: hidden; }
+.table-card {
+  border: 1px solid var(--sce-line); border-radius: 8px; background: #fff;
+  overflow: hidden; width: fit-content; max-width: 100%;
+}
 .table-card > .table-responsive { margin: 0; }
-.table-sce { margin: 0; --bs-table-border-color: #EAEAEA; --bs-table-hover-bg: #F7F9FD; }
+.table-sce { margin: 0; --bs-table-border-color: #EAEAEA; --bs-table-hover-bg: #F7F9FD; width: auto; }
 .table-sce > thead > tr > th {
   background: var(--sce-head); color: #191D20; font-weight: 600;
   padding: 0.9rem 1rem; border-bottom: 1px solid var(--sce-line); white-space: nowrap;
 }
 .table-sce > tbody > tr > td,
-.table-sce > tbody > tr > th { padding: 0.8rem 1rem; vertical-align: middle; }
+.table-sce > tbody > tr > th { padding: 0.2rem 1rem; vertical-align: middle; }
 .table-sce > tbody > tr:last-child > td { border-bottom: 0; }
 .table-sce .num { text-align: right; font-variant-numeric: tabular-nums; }
 .table-sce tr.row-link { cursor: pointer; }
