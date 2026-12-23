@@ -21,7 +21,7 @@
       <thead><tr><th scope="col">Name</th><th scope="col">Final product</th><th scope="col">Last changed</th><th scope="col">Action</th></tr></thead>
       <tbody>
         {% for production_line in latest_lines %}
-        {% url 'dpp:production_line_detail' production_line.pk as line_url %}
+        {% url 'dpp:productionline_detail' production_line.pk as line_url %}
         <tr class="row-link" data-href="{{ line_url }}">
           <td>{{ production_line.name }}</td>
           <td>{{ production_line.final_product|default:"—" }}</td>

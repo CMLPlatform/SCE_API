@@ -1,6 +1,9 @@
 from django import forms
 from django.forms import inlineformset_factory
-from .models import McdaSession, Criterion, CritGroup, DecisionMatrix
+from .catalogue import PRODUCTIVITY_PREFIX, entries_by_key, is_yes_no, missing_cells
+from .kpi_calc import qual_to_val
+from .thresholds import BINARY, QUALITATIVE, QUALITATIVE_VALUES, criterion_kinds
+from .models import McdaSession, DecisionMatrix
 
 
 # ------------------------------------------------------------------
@@ -40,6 +43,11 @@ class WeightField(forms.Field):
             raise forms.ValidationError("Value must be positive.")
         return v
 
+    def prepare_value(self, value):
+        if isinstance(value, (list, tuple)):
+            return ", ".join(f"{v:g}" for v in value)
+        return value
+
 
 class PositiveFloatField(forms.FloatField):
     def clean(self, value):
@@ -49,6 +57,106 @@ class PositiveFloatField(forms.FloatField):
         if value < 0:
             raise forms.ValidationError("Value must be positive.")
         return value
+
+
+class ThresholdField(forms.FloatField):
+    """A threshold: a difference >= 0, in the unit of the criterion.
+    Empty gives None."""
+    def __init__(self, **kwargs):
+        kwargs.setdefault("min_value", 0)
+        kwargs.setdefault("required", False)
+        super().__init__(**kwargs)
+
+
+def qualitative_veto_field(**kwargs) -> forms.TypedChoiceField:
+    """The veto of a qualitative criterion: one or two levels worse, or none."""
+    return forms.TypedChoiceField(
+        choices=[("", "No veto"), ("0.5", "0.5: one level worse"), ("1.0", "1: low against high")],
+        coerce=float, empty_value=None, required=False, **kwargs,
+    )
+
+
+def check_threshold_order(form, names: list[tuple[str, str]]) -> None:
+    """Add errors where thresholds decrease: names are (label, field name)
+    in increasing order, e.g. indifference <= preference <= veto."""
+    lower = None  # (label, value) of the largest threshold so far
+    for label, name in names:
+        value = form.cleaned_data.get(name)
+        if value is None or name not in form.fields:
+            continue
+        if lower is not None and value < lower[1]:
+            form.add_error(name, f"Must be at least the {lower[0]} threshold ({lower[1]:g}).")
+        else:
+            lower = (label, value)
+
+
+def save_thresholds(session, values: dict) -> None:
+    """Save {criterion name: {q, p, v}} (only the keys given are changed)
+    as session.thresholds ([q, p]) and session.veto_thresholds (v; None:
+    no veto)."""
+    thresholds = dict(session.thresholds or {})
+    vetoes = dict(session.veto_thresholds or {})
+    for name, given in values.items():
+        old = thresholds.get(name)
+        old_q, old_p = (old[0], old[-1]) if isinstance(old, (list, tuple)) else (old or 0.0, old or 0.0)
+        q = given.get("q", old_q)
+        q = 0.0 if q is None else q
+        p = given.get("p", old_p)
+        p = q if p is None else max(p, q)
+        thresholds[name] = [q, p]
+        if "v" in given:
+            if given["v"] is None:
+                vetoes.pop(name, None)
+            else:
+                vetoes[name] = given["v"]
+    session.thresholds, session.veto_thresholds = thresholds, vetoes
+
+
+class ThresholdSlidersForm(forms.Form):
+    """Step 3: the thresholds of each criterion, set with sliders in the
+    performance matrix. Fields per criterion pk: indifference_<pk> and
+    preference_<pk> (quantitative), veto_<pk> (quantitative: empty = no
+    veto; qualitative: 0.5 or 1). Binary criteria have none."""
+
+    def __init__(self, session: McdaSession, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.session = session
+        kinds = criterion_kinds(session)
+        self.criteria = []
+        for criterion in session.criteria:
+            kind = kinds[criterion.name]
+            if kind == BINARY:
+                continue
+            self.criteria.append((criterion, kind))
+            pk = criterion.pk
+            if kind == QUALITATIVE:
+                self.fields[f"veto_{pk}"] = qualitative_veto_field(label=criterion.name)
+            else:
+                self.fields[f"indifference_{pk}"] = ThresholdField(label=f"{criterion.name}: indifference")
+                self.fields[f"preference_{pk}"] = ThresholdField(label=f"{criterion.name}: preference")
+                self.fields[f"veto_{pk}"] = ThresholdField(label=f"{criterion.name}: veto")
+
+    def clean(self):
+        cleaned = super().clean()
+        for criterion, _ in self.criteria:
+            check_threshold_order(self, [
+                (kind, f"{kind}_{criterion.pk}") for kind in ("indifference", "preference", "veto")
+            ])
+        return cleaned
+
+    def save(self) -> None:
+        values = {}
+        for criterion, kind in self.criteria:
+            d, pk = self.cleaned_data, criterion.pk
+            if kind == QUALITATIVE:
+                values[criterion.name] = {"q": 0.0, "p": 0.0, "v": d.get(f"veto_{pk}")}
+            else:
+                values[criterion.name] = {
+                    "q": d.get(f"indifference_{pk}"), "p": d.get(f"preference_{pk}"),
+                    "v": d.get(f"veto_{pk}"),
+                }
+        save_thresholds(self.session, values)
+        self.session.save(update_fields=["thresholds", "veto_thresholds"])
 
 
 class OrderingEntryField(forms.Field):
@@ -71,91 +179,119 @@ class OrderingEntryField(forms.Field):
         except ValueError:
             raise forms.ValidationError("Format must be 'A, B, intensity'.")
 
+def used_group_names(session: McdaSession) -> list[str]:
+    """Names of the session's groups that hold at least one used criterion."""
+    return list(
+        session.groups.filter(criteria__used=True).distinct()
+        .order_by("pk").values_list("name", flat=True)
+    )
+
+
+
+
+class ValueField(forms.Field):
+    """A number ("0.5") or an uncertain range ("0.2, 0.8").
+    Returns float | [float, float]."""
+    widget = forms.TextInput(attrs={"placeholder": "e.g. 0.5 or 0.2, 0.8"})
+
+    def to_python(self, value):
+        if value in (None, "") or (isinstance(value, str) and not value.strip()):
+            return None
+        if isinstance(value, (int, float)):
+            return float(value)
+        if isinstance(value, (list, tuple)):
+            value = ", ".join(str(v) for v in value)
+        parts = [part.strip() for part in str(value).split(",")]
+        try:
+            numbers = [float(part) for part in parts]
+        except ValueError:
+            raise forms.ValidationError("Enter a number, or a range 'min, max'.")
+        if len(numbers) == 1:
+            return numbers[0]
+        if len(numbers) != 2:
+            raise forms.ValidationError("A range must be exactly two values.")
+        if numbers[0] > numbers[1]:
+            raise forms.ValidationError("min must be ≤ max.")
+        return numbers
+
+    def prepare_value(self, value):
+        if isinstance(value, (list, tuple)):
+            return ", ".join(f"{v:g}" for v in value)
+        return value
+
+
+class QualitativeValueField(ValueField):
+    """A ValueField that also takes "low", "medium" or "high", stored as
+    0, 0.5 or 1, as the calculation does with a station's productivity KPIs."""
+    widget = forms.TextInput(attrs={"placeholder": "low, medium, high or a number",
+                                    "list": "qualitative-options"})
+
+    def to_python(self, value):
+        if isinstance(value, str) and value.strip().lower() in QUALITATIVE_VALUES:
+            return float(qual_to_val(value.strip()))
+        return super().to_python(value)
+
+
 # ------------------------------------------------------------------
-# Form 0: criteria selection (always shown)
+# UI step 3: values that the calculation cannot provide, entered in the
+# performance matrix
 # ------------------------------------------------------------------
 
-class KpiSelectionForm(forms.Form):
-    def __init__(self, session: McdaSession, *args, **kwargs):
+class MissingValuesForm(forms.Form):
+    """One field per (criterion, alternative) pair the user must fill in:
+    manual criteria, and quality or productivity parameters that some
+    experiments or setups lack. Binary criteria get a yes/no choice.
+    With `criterion`, only the fields of that criterion (one matrix row)."""
+    BINARY_CHOICES = [("", "—"), ("1", "Present"), ("0", "Missing")]
+    BOOLEAN_CHOICES = [("", "—"), ("1", "Yes"), ("0", "No")]
+
+    def __init__(self, session: McdaSession, *args, criterion=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.session = session
-
-        self.groups = (
-            CritGroup.objects.filter(session=session).prefetch_related("criteria")
-        )
-
-        for group in self.groups:
-            criteria = group.criteria.all()
-            field_name = f"group_{group.pk}"
-
-            # Group checkbox
-            self.fields[field_name] = forms.BooleanField(
-                required=False,
-                initial=all(c.used for c in criteria),
-                label=group.name,
-            )
-            group.field = self[field_name]
-
-            # Criterion checkboxes
-            for criterion in criteria:
-                field_name = f"criterion_{criterion.pk}"
-                self.fields[field_name] = (
-                    forms.BooleanField(
-                        required=False,
-                        initial=criterion.used,
-                        label=criterion.name,
-                    )
+        self.alternatives = list(session.alternatives.order_by("pk"))
+        catalogue = entries_by_key(session.role, self.alternatives)
+        rows = {}
+        cells = missing_cells(session)
+        if criterion is not None:
+            cells = [(c, alt) for c, alt in cells if c.pk == criterion.pk]
+        for criterion, alternative in cells:
+            name = f"value_{criterion.pk}_{alternative.pk}"
+            initial = alternative.values.get(criterion.name)
+            entry = catalogue.get(criterion.key, {})
+            if is_yes_no(entry):
+                choices = self.BINARY_CHOICES if entry.get("type") == "binary" else self.BOOLEAN_CHOICES
+                self.fields[name] = forms.ChoiceField(
+                    choices=choices, label=criterion.name,
+                    initial="" if initial is None else str(int(initial)),
                 )
-                criterion.field = self[field_name]
+            elif criterion.key.startswith(PRODUCTIVITY_PREFIX):
+                self.fields[name] = QualitativeValueField(label=criterion.name, initial=initial)
+            else:
+                self.fields[name] = ValueField(label=criterion.name, initial=initial)
+            row = rows.setdefault(criterion.pk, {"criterion": criterion, "cells": {}})
+            row["cells"][alternative.pk] = name
+        # Rows with one cell per alternative (None: calculated)
+        self.rows = [
+            {
+                "criterion": row["criterion"],
+                "binary": is_yes_no(catalogue.get(row["criterion"].key, {})),
+                "cells": [
+                    self[row["cells"][alt.pk]] if alt.pk in row["cells"] else None
+                    for alt in self.alternatives
+                ],
+            }
+            for row in rows.values()
+        ]
 
-        # Find KPI values that are missing in the input
-        self.alternatives = session.alternatives.all()
-        self.value_rows = []
-
-        for criterion in session.criteria:
-            row = {"criterion": criterion, "cells": []}
-            has_missing = False
-
-            for alternative in self.alternatives:
-                if criterion.name in alternative.values:
-                    row["cells"].append(None)
-                else:
-                    has_missing = True
-                    field_name = (f"value_{criterion.pk}_{alternative.pk}")
-                    self.fields[field_name] = forms.FloatField()
-                    row["cells"].append(self[field_name])
-
-            if has_missing:
-                self.value_rows.append(row)
-
-    def save(self, *args):
-        criteria = []
-
+    def save(self) -> None:
+        alternatives = {alt.pk: alt for alt in self.alternatives}
+        criteria = {row["criterion"].pk: row["criterion"] for row in self.rows}
         for name, value in self.cleaned_data.items():
-            if name.startswith("criterion_"):
-                pk = int(name.split("_")[1])
-                criteria.append((pk, value))
-
-        criterion_map = Criterion.objects.in_bulk(pk for pk, _ in criteria)
-        for pk, used in criteria:
-            criterion = criterion_map[pk]
-            criterion.used = used
-
-        Criterion.objects.bulk_update(criterion_map.values(), ["used"])
-
-        # Add newly provided KPI values to DecisionMatrix.values
-        alternatives = {alt.pk: alt for alt in self.session.alternatives.all()}
-
-        for name, value in self.cleaned_data.items():
-            if not name.startswith("value_"):
-                continue
-
-            _, criterion_id, alternative_id = name.split("_")
-            alternative = alternatives[int(alternative_id)]
-            criterion = Criterion.objects.get(pk=int(criterion_id))
-            alternative.values[criterion.name] = value
-
-        # Save the changes made to all alternative.values
+            _, criterion_pk, alternative_pk = name.split("_")
+            criterion = criteria[int(criterion_pk)]
+            if isinstance(value, str):  # binary choice
+                value = float(value)
+            alternatives[int(alternative_pk)].values[criterion.name] = value
         DecisionMatrix.objects.bulk_update(alternatives.values(), ["values"])
 
 # ------------------------------------------------------------------
@@ -199,15 +335,28 @@ class WeightsThresholdsForm(forms.Form):
     All fields are optional at the Django level; required-ness is
     enforced in clean() based on the session context.
 
-    Saved to: session.group_weights, .local_weights, .thresholds,
-              .veto_thresholds, .penalty_factor
+    Thresholds are absolute differences in the unit of each criterion:
+    indifference (PROMETHEE-like and PROMETHEE), preference (PROMETHEE) and
+    veto (with a veto). Binary criteria have none; qualitative criteria only
+    a veto (0.5 or 1). Thresholds that are not shown keep their saved value
+    (from the sliders of step 3).
+
+    Saved to: session.group_weights, .local_weights, .criterion_weights,
+              .thresholds, .veto_thresholds, .penalty_factor
     """
+    # Threshold kinds in table order: (field prefix, applies to session)
+    THRESHOLDS = (
+        ("indifference", lambda s: s.method in ("promethee_like", "promethee")),
+        ("preference", lambda s: s.method == "promethee"),
+        ("veto", lambda s: s.veto_type not in (None, "no")),
+    )
 
     def __init__(self, session: McdaSession, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.session = session
-        criteria = list(session.criteria.values_list("name", flat=True))
-        self.groups = list(session.groups.values_list("name", flat=True))
+        self.criteria = list(session.criteria.values_list("name", flat=True))
+        self.groups = used_group_names(session)
+        self.weight_range = (session.scenario or "").startswith("bounded")
 
         if session.scenario != "random":
             # -- group_weights: weight_mode in {group, hierarchical} -----
@@ -219,35 +368,74 @@ class WeightsThresholdsForm(forms.Form):
 
             # -- local_weights: weight_mode in hierarchical, flat --------
             if session.weight_mode in ("hierarchical", "flat"):
-                for criterion in criteria:
+                for criterion in self.criteria:
                     self.fields[f"local_weight_{criterion}"] = WeightField(
                         label=f"Criterion weight — {criterion}", required=False
                     )
 
-        # -- thresholds: always, shape depends on method --------------
-        for criterion in criteria:
-            if session.method == "promethee":
-                self.fields[f"threshold_{criterion}"] = WeightField(
-                    label=f"Threshold — {criterion} (indifference, preference)",
-                    required=False,
-                )
-            else:
-                self.fields[f"threshold_{criterion}"] = PositiveFloatField(
-                    label=f"Threshold — {criterion}", required=False
-                )
-
-        # -- veto_thresholds: veto_type != "no" -----------------------
-        if session.veto_type != "no":
-            for criterion in criteria:
-                self.fields[f"veto_{criterion}"] = PositiveFloatField(
-                    label=f"Veto threshold — {criterion}", required=False
-                )
+        # -- thresholds, in the unit of the criterion -----------------
+        self.threshold_kinds = [kind for kind, applies in self.THRESHOLDS if applies(session)]
+        self.criterion_kinds = criterion_kinds(session) if self.threshold_kinds else {}
+        for kind in self.threshold_kinds:
+            for criterion in self.criteria:
+                ckind = self.criterion_kinds[criterion]
+                label = f"{kind.capitalize()} threshold — {criterion}"
+                if ckind == BINARY or (ckind == QUALITATIVE and kind != "veto"):
+                    continue
+                if ckind == QUALITATIVE:
+                    self.fields[f"{kind}_{criterion}"] = qualitative_veto_field(label=label)
+                else:
+                    self.fields[f"{kind}_{criterion}"] = ThresholdField(label=label)
 
         # -- penalty_factor: veto_type == "soft" ----------------------
         if session.veto_type == "soft":
             self.fields["penalty_factor"] = PositiveFloatField(
                 label="Penalty factor", required=False
             )
+
+    def initial_from(self, values: dict) -> None:
+        """Fill the initial values from saved settings: McdaSession fields
+        (see McdaDefaults.SETTINGS_FIELDS). Only the current criteria and
+        groups are used; values are converted to the shape of the fields."""
+        def weight(value):
+            if value is None:
+                return None
+            if self.weight_range:
+                return list(value) if isinstance(value, (list, tuple)) else [value, value]
+            return sum(value) / 2 if isinstance(value, (list, tuple)) else value
+
+        group_weights = values.get("group_weights") or {}
+        criterion_weights = values.get("criterion_weights") or {}
+        local_weights = {}
+        for weights in (values.get("local_weights") or {}).values():
+            local_weights.update(weights)
+        thresholds = values.get("thresholds") or {}
+        vetoes = values.get("veto_thresholds") or {}
+
+        initial = {}
+        for group in self.groups:
+            initial[f"group_weight_{group}"] = weight(group_weights.get(group))
+        for criterion in self.criteria:
+            if self.session.weight_mode == "hierarchical":
+                # Within a group, flat weights have the same ratios
+                local = local_weights.get(criterion, criterion_weights.get(criterion))
+            else:
+                local = criterion_weights.get(criterion)
+            initial[f"local_weight_{criterion}"] = weight(local)
+            threshold = thresholds.get(criterion)
+            if isinstance(threshold, (list, tuple)):
+                initial[f"indifference_{criterion}"], initial[f"preference_{criterion}"] = threshold
+            elif threshold is not None:
+                initial[f"indifference_{criterion}"] = threshold
+            veto = vetoes.get(criterion)
+            if veto is not None and self.criterion_kinds.get(criterion) == QUALITATIVE:
+                veto = str(float(veto))  # a choice
+            initial[f"veto_{criterion}"] = veto
+        initial["penalty_factor"] = values.get("penalty_factor")
+        self.initial.update({
+            name: value for name, value in initial.items()
+            if name in self.fields and value is not None
+        })
 
     def clean(self):
         cleaned = super().clean()
@@ -262,17 +450,17 @@ class WeightsThresholdsForm(forms.Form):
                             "Required when weight mode is group or hierarchical."
                         )
             if session.weight_mode in ("hierarchical", "flat"):
-                for name in session.criteria.values_list("name", flat=True):
+                for name in self.criteria:
                     if not cleaned.get(f"local_weight_{name}"):
                         self.add_error(
                             f"local_weight_{name}",
                             "Required for hierarchical weighting."
                         )
 
-        if session.veto_type != "no":
-            for name in session.criteria.values_list("name", flat=True):
-                if cleaned.get(f"veto_{name}") is None:
-                    self.add_error(f"veto_{name}", "Required when veto is active.")
+        # Thresholds must increase: indifference <= preference <= veto
+        # (an empty veto: no veto on that criterion)
+        for name in self.criteria:
+            check_threshold_order(self, [(kind, f"{kind}_{name}") for kind in self.threshold_kinds])
 
         if session.veto_type == "soft" and cleaned.get("penalty_factor") is None:
             self.add_error("penalty_factor", "Required for soft veto.")
@@ -282,7 +470,7 @@ class WeightsThresholdsForm(forms.Form):
     def save(self, session: McdaSession) -> None:
         """Normalize the weights and save them as session attributes."""
         d = self.cleaned_data
-        criteria = list(session.criteria.values_list("name", flat=True))
+        criteria = self.criteria
 
         if session.scenario != "random":
             def maybe_normalize(weights: dict, session: McdaSession):
@@ -297,29 +485,29 @@ class WeightsThresholdsForm(forms.Form):
                 session.group_weights = maybe_normalize(group_weights, session)
 
             if session.weight_mode == "hierarchical":
+                # Each criterion only in its own group
                 session.local_weights = {}
                 for group in self.groups:
-                    crit_weights = {c: d[f"local_weight_{c}"] for c in criteria}
+                    crit_weights = {
+                        c: d[f"local_weight_{c}"]
+                        for c in session.criteria.filter(group__name=group)
+                        .values_list("name", flat=True)
+                    }
                     session.local_weights[group] = maybe_normalize(crit_weights, session)
 
             if session.weight_mode == "flat":
                 crit_weights = {c: d[f"local_weight_{c}"] for c in criteria}
                 session.criterion_weights = maybe_normalize(crit_weights, session)
 
-        session.thresholds = {c: d[f"threshold_{c}"] for c in criteria}
-        if session.method == "promethee":
-            for crit in criteria:
-                threshold = session.thresholds[crit]
-                if threshold == 0:
-                    session.thresholds[crit] = (0, 1e10)
-                elif threshold and not isinstance(threshold, tuple):
-                    # self.add_error(
-                    raise forms.ValidationError({
-                        f"threshold_{crit}": "Should be formatted as: 0.1, 0.2."
-                    })
-
-        if session.veto_type != "no":
-            session.veto_thresholds = {c: d[f"veto_{c}"] for c in criteria}
+        # Thresholds as [q, p]; those not shown keep their saved value
+        keys = {"indifference": "q", "preference": "p", "veto": "v"}
+        values = {}
+        for c in criteria:
+            given = {keys[kind]: d.get(f"{kind}_{c}") for kind in self.threshold_kinds
+                     if f"{kind}_{c}" in self.fields}
+            if given:
+                values[c] = given
+        save_thresholds(session, values)
 
         if session.veto_type == "soft":
             session.penalty_factor = d["penalty_factor"]
@@ -343,7 +531,7 @@ class SamplingConfigForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.session = session
         criteria = session.criteria
-        groups = session.groups.all()
+        groups = session.groups.filter(criteria__used=True).distinct()
         n_crit = len(criteria)
         n_groups = len(groups)
 
@@ -352,7 +540,9 @@ class SamplingConfigForm(forms.Form):
             label="Number of samples", min_value=1, required=False
         )
 
-        if session.scenario != "random":
+        # Ranks: only the ordered scenarios use them (see mcda.get_active_constraints)
+        self.use_ranks = (session.scenario or "").endswith("ordered")
+        if self.use_ranks:
             # -- group ranks -----
             if session.weight_mode in ("group", "hierarchical"):
                 for group in groups:
@@ -374,6 +564,21 @@ class SamplingConfigForm(forms.Form):
                         label=criterion.name, required=False,
                         min_value=1, max_value=n_crit,
                     )
+
+    def initial_from(self, values: dict) -> None:
+        """Fill the initial values from saved settings (McdaSession fields)."""
+        initial = {"n_samples": values.get("n_samples")}
+        for group, rank in (values.get("group_ranks") or {}).items():
+            initial[f"group_rank_{group}"] = rank
+        for criterion, rank in (values.get("crit_ranks") or {}).items():
+            initial[f"rank_{criterion}"] = rank
+        for group, ranks in (values.get("local_ranks") or {}).items():
+            for criterion, rank in ranks.items():
+                initial[f"rank_{group}_{criterion}"] = rank
+        self.initial.update({
+            name: value for name, value in initial.items()
+            if name in self.fields and value is not None
+        })
 
     def clean(self):
         cleaned = super().clean()

@@ -22,12 +22,14 @@ Reference data (circularity indicators, document labels, socio-economic indicato
 pip install -r requirements-dev.txt
 cd mysite
 DJANGO_SECRET_KEY=test python manage.py test api dpp accounts
-DJANGO_SECRET_KEY=test DJANGO_SETTINGS_MODULE=mysite.settings pytest dss/tests.py
+DJANGO_SECRET_KEY=test DJANGO_SETTINGS_MODULE=mysite.settings pytest dss/tests
 ```
 The same commands run in GitHub Actions on every push.
 
 # Configuration
 Settings that differ per computer or server (secret key, debug mode, host names, database) are read from environment variables or from a `.env` file in the repository root. Copy `.env.example` to `.env` and fill it in. For local development, setting `DJANGO_DEBUG=True` is enough; on a server, always set `DJANGO_SECRET_KEY` and keep `DJANGO_DEBUG=False`.
+
+`LCA_BACKGROUND` (`ecoinvent`, the default, or `bafu`) chooses the background database of all life cycle assessments: the DPP publishing step and the DSS. Transport, waste treatment and the DSS materials are linked to this database, and the impact methods are chosen to match it. If the chosen database is not installed, the other one is used, with a warning in the log.
 
 ## Access rules
 - The web interface requires login, except the welcome page and published DPPs (`/dpp/final/<uuid>/`).
@@ -214,7 +216,7 @@ When all five steps are done, a 'Publish' button appears at the top right. It cr
 ### How step 5 calculates the impacts
 Step 5 writes the supply chain of the product to a Brightway database. Then it calculates the impacts with the EF 3.1 (Environmental Footprint 3.1) methods. Each method counts the flows of one biosphere database. A biosphere database is the list of elementary flows: the emissions to the environment and the resources taken from it.
 
-**Choice of the methods.** The Brightway project can hold EF 3.1 methods from more than one source, and each source uses its own biosphere database. Step 5 uses the source that uses the same biosphere database as the installed background database. With the BAFU database, step 5 uses the `sentier` methods and the `ef-3.1-biosphere` database. Step 5 does not calculate the "organics" and "inorganics" sub-indicators. Each indicator has the name of its impact category, for example "Climate change".
+**Choice of the methods.** The Brightway project can hold EF 3.1 methods from more than one source, and each source uses its own biosphere database. Step 5 uses the source that uses the same biosphere database as the background database set by `LCA_BACKGROUND` (see [Configuration](#configuration)). With ecoinvent, step 5 uses the `ecoinvent-3.12` methods. With the BAFU database, step 5 uses the `sentier` methods and the `ef-3.1-biosphere` database. Step 5 does not calculate the "organics" and "inorganics" sub-indicators. Each indicator has the name of its impact category, for example "Climate change".
 
 **Your own emissions.** Step 5 counts the emissions and resources that you add to your [processes](#inputs-and-outputs) as follows:
 1. Step 5 finds the flow in the ecoinvent biosphere database with the same substance name and compartment.
@@ -224,6 +226,8 @@ Step 5 writes the supply chain of the product to a Brightway database. Then it c
 Step 5 stops with a message in these two cases, so that no emission is left out without a warning:
 - **The substance has no match in the biosphere database of the methods.** Choose a different substance or compartment. The mapping is for ecoinvent 3.11, so flows that are new in ecoinvent 3.12 have no match.
 - **The unit cannot be converted to the unit of the flow, for example g to m3.** Change the unit of the substance.
+
+- **The supply chain uses a background database with another biosphere database**, for example a process linked to ecoinvent while `LCA_BACKGROUND` is `bafu`. The emissions of that process would count as 0. Link the process to the configured background database.
 
 Step 5 uses the combined process from step 2. After you add or change an emission, run the steps again from step 2.
 
@@ -425,17 +429,57 @@ A DPP is uniquely identified by its registration number. It can be accessed thro
 ```
 
 # Decision Support System manual
-The Sustainability and Cost Module features a Decision Support System (DSS) that can be accessed through an API. It is specifically designed for supporting decisions in laser welding. The DSS has a user interface to guide you through the process of setting decision preferences, in four steps: KPI selection (including any missing KPI values), analysis setup, weights and thresholds, and sampling and ranking. The results page shows the ranking in charts and tables.
+The Sustainability and Cost Module features a Decision Support System (DSS) that can be accessed through an API. It is specifically designed for supporting decisions in laser welding. The API sessions have a wizard to set decision preferences, in four steps: KPI selection (including any missing KPI values), analysis setup, weights and thresholds, and sampling and ranking. A full user interface is described under "User interface" below. The results page shows the ranking in charts and tables.
 
 | Endpoint | Role | Returns |
 | --- | --- | --- |
 | `POST /dss/experiment/` | Process developer | The KPIs of one experiment |
 | `POST /dss/experiments/` | Process developer | A redirect to the wizard for comparing the experiments |
 | `POST /dss/welding-station/` | Key account manager | The KPIs of one welding station |
-| `POST /dss/welding-stations/` | Key account manager | `{"session_id": ...}`; the wizard is at `/dss/<session_id>/step/0/` |
+| `POST /dss/welding-stations/` | Key account manager | `{"session_id": ...}`; the wizard is at `/dss/<session_id>/step/1/` |
 | `POST /dss/calculate/` | Any | The MCDA ranking for a decision matrix and settings |
 
 The full API description is at `/schema/swagger/`. Example requests for each endpoint are in `mysite/dss/examples/`.
+
+## User interface
+After logging in, open **Decision support** in the menu (`/dss/app/`). The welcome page starts a decision as process developer (PD) or key account manager (KAM); each decision keeps the role it was started with.
+
+| Step | Process developer | Key account manager |
+| --- | --- | --- |
+| 1 | Select experiments (grouped by weld length and materials) | Add stations, or copy them to other locations; build welding setups |
+| 2 | Optional: Select criteria to inform the decision | Idem |
+| 3 | Calculate KPIs; show performance matrix | Idem |
+| 4 | MCDA preferences (4.1 setup, 4.2 weights and thresholds, 4.3 sampling) | Idem |
+| 5 | Results; recommend experiments to KAM | Results; create a DPP for a setup |
+| 6 | | Enter DPP details, then publish |
+
+Step 3 runs in the background; the page shows its progress. It will create a supply chain model and conduct a life cycle assessment (LCA) to calculate the carbon footprint (for PD) and other impacts (KAM). The LCA takes about a minute and a half per alternative. In the performance matrix, rows marked "enter values" lack values that the calculation cannot provide, for example manual criteria. Click a row to enter its values; step 4 opens when every row is complete.
+
+The last column of the matrix has the thresholds of each criterion, as differences in its unit, on two sliders from 0 to the spread of its values: indifference and preference on one, veto on the other (at the far right: no veto). They start at 5 %, 50 % and 100 % of the value of the best alternative. Yes/no criteria have no thresholds; low/medium/high criteria (0, 0.5, 1) only a veto of 0.5 or 1. A veto applies from the threshold on (a disadvantage of at least the threshold). **Set preferences** saves the sliders. The API also takes absolute thresholds.
+
+Step 4 saves your MCDA settings as your defaults (`McdaDefaults`). Your next decisions start 4.1 with your last choices, and 4.2 has **Apply previous settings** to fill in your last weights for the same criteria (not the thresholds: they depend on the values). **Reset** sets the importance blocks back to equal. Switches on 4.2 change between group and hierarchical weights, and between fixed weights and intervals, keeping what you entered. The thresholds of step 3 can be changed again in one table in 4.2: indifference, preference and veto, as far as the chosen setup uses them.
+
+- **Criteria catalogue**: `mysite/dss/data/criteria_catalogue.json`. Regenerate it after changing the dpp models with `python manage.py runscript make_criteria_catalogue`. You can make manual changes to `type`, `label`, `enabled`, `roles`, `unit` and `description`, and this won't be overwritten. Entries are grouped (`groups[].name` is the heading in step 2) and have these keys:
+
+  | Key | Meaning |
+  | --- | --- |
+  | `key` | Unique id: `<source>:<name>` |
+  | `label` | Name shown in the wizard, and the criterion name in the MCDA. |
+  | `source` | Where the value comes from: `kpi` (KPI calculation), `lca` (life cycle assessment) or `dpp` (an attribute of the supply chain model). |
+  | `type` | How the criterion is used: `min` or `max` (lower or higher is better), `binary` (present = 1, absent = 0; higher is better), or `null` (not selectable until someone sets a direction). |
+  | `unit` | Unit shown with the values. |
+  | `roles` | Roles that can select it: `pd`, `kam` or both. |
+  | `enabled` | `false` hides the entry. New dpp fields are enabled only for the models in `ENABLED_MODELS` of the script. |
+  | `description` | Help text shown in step 2 (for dpp fields: the model field's `help_text`). |
+  | `model`, `field` | DPP-only: the model and field the value is read from. |
+  | `field_type` | DPP-only: the kind of field: `boolean`, `number`, `text`, `link`, `date`, `file`, `data` (JSON) or `count` (number of linked objects). |
+
+- **Background processes**: `mysite/dss/data/background_links.json` links the materials, consumables and electricity of a welding supply chain to Brightway activities, per background database. Add an entry when you use a new material or consumable. Entries marked `"proxy": true` are stand-ins. Only the block of the database set by `LCA_BACKGROUND` is used.
+  - **Composites.** An entry with `"inputs"` combines several activities, for example "Steel sheets" = low-alloyed steel + sheet rolling. Step 3 builds it once in the Brightway database `dss-composites-<background database>` and rebuilds it when the entry changes.
+  - **Other databases.** An entry may name its own `"database"`; `{input}` in its name stands for the input name.
+  - **Gases** are converted from m3 to kg at normal conditions (0 °C, 1.01325 bar; DIN 1343). Flow meters that give litres at 15 or 20 °C overestimate the mass by 5–7 %. Cylinder supply is not included.
+  - **Remaining proxies:** AISI 316 uses chromium steel 18/8 (AISI 304, without molybdenum), and the aluminium filler wire uses the AlMg3 alloy without wire drawing. In the BAFU block, cast and wrought aluminium also use AlMg3, and hot-rolled low-alloyed steel uses the steel without hot rolling. Processing losses are not included.
+- **Pre- and post-processes** link to the Brightway database `Pre_and_Post_processes`, as "<process> for steel" or "<process> for aluminium". Each activity is per minute of treatment, so the amount is the treatment time. They need the ecoinvent background, and a product of steel or aluminium. After you change `init_data/prepostprocess_data.pkl`, load it with `python manage.py runscript import_prepost`.
 
 ## API access
 To receive decision support for comparing different laser welding parameters, send a post request to [main-domain.com/dss/experiments/]. The request should contain a list of experiments with the following structure:
@@ -447,6 +491,7 @@ To receive decision support for comparing different laser welding parameters, se
     "weldSpeed": 100,
     "country": "DE",
     "laserPowerkW": 4,
+    "laserEfficiency": 30,
     "weldingStationPowerkW": 12,
     "consumables": [
       {

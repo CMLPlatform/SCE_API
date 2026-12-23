@@ -1,0 +1,22 @@
+{% comment %}
+  Partial: ui_stepper.html — the steps of the UI workflow (see ui_views.steps).
+  Variables: ui_steps (list of {label, url, current}), role_name (optional)
+{% endcomment %}
+{% if ui_steps %}
+<nav class="dss-stepper mb-4" aria-label="Decision support steps">
+  {% if role_name %}<p class="text-secondary small text-uppercase fw-medium mb-2">Decision support · {{ role_name }}</p>{% endif %}
+  <ol class="list-unstyled d-flex flex-wrap gap-2 m-0">
+    {% for s in ui_steps %}
+    <li>
+      {% if s.current %}
+      <span class="badge rounded-pill text-bg-primary px-3 py-2" aria-current="step">{{ s.label }}</span>
+      {% elif s.url %}
+      <a class="badge rounded-pill text-bg-light border text-decoration-none px-3 py-2" href="{{ s.url }}">{{ s.label }}</a>
+      {% else %}
+      <span class="badge rounded-pill text-bg-light border text-secondary opacity-50 px-3 py-2">{{ s.label }}</span>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+</nav>
+{% endif %}

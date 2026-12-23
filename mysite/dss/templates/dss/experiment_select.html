@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Step 1: Experiments{% endblock %}
+
+{% block content %}
+<div style="max-width: 980px">
+  {% include "partials/ui_stepper.html" %}
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">Select experiments</h1>
+      <p class="page-subtitle">Experiments are grouped by weld length and materials. Compare experiments from one group: others may not be comparable.</p>
+    </div>
+  </div>
+
+  <form method="post" novalidate id="experiment-form">
+    {% csrf_token %}
+    <div class="alert alert-warning d-none" id="group-warning" role="status">
+      <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+      You selected experiments from more than one group. Their results may not be comparable.
+    </div>
+
+    {% for group in groups %}
+    <fieldset class="card mb-3" data-group="{{ group.index }}">
+      <legend class="card-header fs-6 m-0 w-100 d-flex justify-content-between">
+        <span>Weld length {{ group.weld_length|floatformat:"-2" }} mm · {{ group.materials }}</span>
+        <span class="text-secondary small">{{ group.experiments|length }} experiment{{ group.experiments|length|pluralize }}</span>
+      </legend>
+      <div class="table-responsive">
+        <table class="table table-sce mb-0 align-middle">
+          <thead>
+            <tr>
+              <th scope="col" style="width: 3rem"><span class="visually-hidden">Select</span></th>
+              <th scope="col">Experiment</th>
+              <th scope="col" class="num">Speed (mm/s)</th>
+              <th scope="col" class="num">Laser power (kW)</th>
+              <th scope="col">Country</th>
+              <th scope="col">Quality parameters</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for e in group.experiments %}
+            <tr>
+              <td><input class="form-check-input" type="checkbox" name="experiments" value="{{ e.pk }}" id="exp-{{ e.pk }}" data-group="{{ group.index }}"{% if e.pk in selected %} checked{% endif %}></td>
+              <td>
+                <label for="exp-{{ e.pk }}">{{ e }}</label>
+                {% if e.recommended %}<span class="badge rounded-pill text-bg-success ms-1">recommended</span>{% endif %}
+              </td>
+              <td class="num">{{ e.weld_speed|floatformat:"-2" }}</td>
+              <td class="num">{{ e.laser_power_kw|floatformat:"-2" }}</td>
+              <td>{{ e.country.name|default:e.country }}</td>
+              <td class="small">{% for q in e.quality_parameters %}{{ q.name }}: {{ q.value }}{% if not forloop.last %}; {% endif %}{% empty %}–{% endfor %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </fieldset>
+    {% empty %}
+    <div class="alert alert-info">No experiments yet. Add them through the API or the import script (<code>python manage.py runscript welding_imports</code>).</div>
+    {% endfor %}
+
+    {% url 'dss_ui:welcome' as back_url %}
+    {% include "partials/wizard_nav.html" with back_url=back_url %}
+  </form>
+</div>
+{% endblock %}
+
+{% block extra_js_end %}
+<script>
+(function () {
+  const form = document.getElementById("experiment-form");
+  const warning = document.getElementById("group-warning");
+  function update() {
+    const groups = new Set([...form.querySelectorAll("input[name=experiments]:checked")].map(i => i.dataset.group));
+    warning.classList.toggle("d-none", groups.size <= 1);
+  }
+  form.addEventListener("change", update);
+  update();
+})();
+</script>
+{% endblock %}

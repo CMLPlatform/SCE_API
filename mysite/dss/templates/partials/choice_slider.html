@@ -1,0 +1,48 @@
+{% comment %}
+  Partial: choice_slider.html — a choice as a slider with a label per stop;
+  the hint of the selected option is shown below it. A hidden input holds
+  the value, so the form posts the initial value also without JavaScript.
+  Variables:
+    field   — form field (ChoiceField)
+    label   — display label
+    options — list of dicts in slider order: [{value, label, hint}]
+{% endcomment %}
+<fieldset class="mb-4 slider-choice" data-slider-choice>
+  <legend class="fs-6 fw-medium mb-2" id="{{ field.id_for_label }}_legend">{{ label }}</legend>
+  {% if field.errors %}<div class="text-danger small mb-2">{{ field.errors|join:", " }}</div>{% endif %}
+  <div style="max-width: 420px">
+    <input type="range" class="form-range" min="0" max="{{ options|length|add:'-1' }}" step="1" value="0"
+           id="{{ field.id_for_label }}_slider" aria-labelledby="{{ field.id_for_label }}_legend"
+           aria-describedby="{{ field.id_for_label }}_hint">
+    <div class="d-flex justify-content-between slider-choice-labels">
+      {% for opt in options %}
+      <button type="button" data-index="{{ forloop.counter0 }}" data-value="{{ opt.value }}" data-hint="{{ opt.hint }}"
+              aria-pressed="{% if field.value == opt.value %}true{% else %}false{% endif %}">{{ opt.label }}</button>
+      {% endfor %}
+    </div>
+  </div>
+  <input type="hidden" name="{{ field.html_name }}" id="{{ field.id_for_label }}" value="{{ field.value|default:'' }}">
+  <p class="form-text mt-2 mb-0" id="{{ field.id_for_label }}_hint" aria-live="polite">{% for opt in options %}{% if field.value == opt.value %}{{ opt.hint }}{% endif %}{% endfor %}</p>
+</fieldset>
+<script>
+  /* Keep the slider, its labels, the hint and the hidden input in step */
+  (function () {
+    const box = document.currentScript.previousElementSibling;
+    const slider = box.querySelector("input[type=range]");
+    const hidden = box.querySelector("input[type=hidden]");
+    const hint = box.querySelector(".form-text");
+    const stops = [...box.querySelectorAll(".slider-choice-labels button")];
+    function select(index) {
+      const stop = stops[index];
+      slider.value = index;
+      slider.setAttribute("aria-valuetext", stop.textContent.trim());
+      hidden.value = stop.dataset.value;
+      hint.textContent = stop.dataset.hint;
+      stops.forEach(s => s.setAttribute("aria-pressed", s === stop));
+    }
+    slider.addEventListener("input", () => select(parseInt(slider.value, 10)));
+    stops.forEach((stop, i) => stop.addEventListener("click", () => select(i)));
+    const current = stops.findIndex(s => s.dataset.value === hidden.value);
+    select(current >= 0 ? current : 0);
+  })();
+</script>

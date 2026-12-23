@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="44" viewBox="0 0 120 44" role="img" aria-label="group weights">
+  <clipPath id="r"><rect width="120" height="44" rx="4"/></clipPath>
+  <g clip-path="url(#r)">
+  <rect x="0" y="2" width="50" height="16" fill="#4c6ef5" stroke="#fff" stroke-width="1.5"/>
+  <rect x="50" y="2" width="40" height="16" fill="#12b886" stroke="#fff" stroke-width="1.5"/>
+  <rect x="90" y="2" width="30" height="16" fill="#fab005" stroke="#fff" stroke-width="1.5"/>
+  <rect x="0" y="24" width="25" height="16" fill="#b7b7b7" stroke="#fff" stroke-width="1.5"/>
+  <rect x="25" y="24" width="25" height="16" fill="#b7b7b7" stroke="#fff" stroke-width="1.5"/>
+  <rect x="50" y="24" width="20" height="16" fill="#b7b7b7" stroke="#fff" stroke-width="1.5"/>
+  <rect x="70" y="24" width="20" height="16" fill="#b7b7b7" stroke="#fff" stroke-width="1.5"/>
+  <rect x="90" y="24" width="15" height="16" fill="#b7b7b7" stroke="#fff" stroke-width="1.5"/>
+  <rect x="105" y="24" width="15" height="16" fill="#b7b7b7" stroke="#fff" stroke-width="1.5"/>
+  </g>
+</svg>

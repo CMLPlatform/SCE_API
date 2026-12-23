@@ -1,0 +1,12 @@
+{% comment %}
+  Partial: mcda_header.html — stepper and header of step 4 (MCDA preferences).
+  Variables: part (1-3), title, hint
+{% endcomment %}
+{% include "partials/ui_stepper.html" %}
+<div class="page-header">
+  <div>
+    <p class="text-secondary small text-uppercase fw-medium mb-1">Step 4.{{ part }}</p>
+    <h1 class="page-title">{{ title }}</h1>
+    {% if hint %}<p class="page-subtitle">{{ hint }}</p>{% endif %}
+  </div>
+</div>

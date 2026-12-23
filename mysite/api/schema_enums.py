@@ -27,3 +27,8 @@ def volume_unit_choices():
 def life_cycle_event_type_choices():
     from dpp.models import LifeCycleEvent
     return _field_choices(LifeCycleEvent, 'type')
+
+
+def material_name_choices():
+    from dss.serializers import load_material_choices
+    return load_material_choices()

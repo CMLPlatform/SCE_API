@@ -74,6 +74,10 @@ SECURE_SSL_REDIRECT = env.bool("DJANGO_SECURE_SSL_REDIRECT", default=False)
 SECURE_HSTS_SECONDS = env.int("DJANGO_SECURE_HSTS_SECONDS", default=0)
 CSRF_TRUSTED_ORIGINS = env.list("DJANGO_CSRF_TRUSTED_ORIGINS", default=[])
 
+# Public address of the site, without trailing slash. Used for links that
+# leave the site, such as the access links of published DPPs.
+SITE_URL = env.str("DJANGO_SITE_URL", default="https://www.l4m-dss.eu").rstrip("/")
+
 
 # Application definition
 
@@ -175,11 +179,8 @@ AUTH_PASSWORD_VALIDATORS = [
 # https://docs.djangoproject.com/en/5.2/topics/i18n/
 
 LANGUAGE_CODE = 'en-us'
-
 TIME_ZONE = 'Europe/Brussels'
-
 USE_I18N = True
-
 USE_TZ = True
 
 
@@ -216,6 +217,14 @@ REST_FRAMEWORK = {
     },
 }
 
+# LCA: the background database that all life cycle assessments use (with the
+# impact methods that count its emissions): "ecoinvent" (licensed) or "bafu".
+# If it is not installed, the other one is used (with a warning in the log).
+LCA_BACKGROUND = env.str("LCA_BACKGROUND", default="ecoinvent")
+
+# DSS settings
+DSS_RUN_LCA = False  # Always run LCA, also for experiment footprints.
+
 # OpenAPI schema (drf-spectacular). The schema and docs pages are public.
 # They show the API structure only, not data.
 SPECTACULAR_SETTINGS = {
@@ -229,6 +238,7 @@ SPECTACULAR_SETTINGS = {
         "MassUnitEnum": "api.schema_enums.mass_unit_choices",
         "VolumeUnitEnum": "api.schema_enums.volume_unit_choices",
         "LifeCycleEventTypeEnum": "api.schema_enums.life_cycle_event_type_choices",
+        "MaterialNameEnum": "api.schema_enums.material_name_choices",
     },
     # Tag order and descriptions in the docs. Tags are set in api/urls.py
     # (ROUTE_GROUPS) and on the views in dss/views.py.

@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% load dss_tags static l10n %}
+{% block title %}Step 4.2: Weights and thresholds{% endblock %}
+
+
+{% block content %}
+<div style="max-width: 880px">
+  {% include "partials/mcda_header.html" with part=2 title="Weights and thresholds" %}
+  {% include "partials/session_chips.html" %}
+
+  <form method="post" novalidate>
+    {% csrf_token %}
+    {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+
+    {% if switches %}
+    <div class="d-flex flex-wrap gap-4 mb-3">
+      {% for switch in switches %}
+      <div class="form-check form-switch">
+        <input class="form-check-input" type="checkbox" role="switch" id="switch-{{ switch.name }}" data-switch="{{ switch.name }}"{% if switch.on %} checked{% endif %}>
+        <label class="form-check-label" for="switch-{{ switch.name }}">{{ switch.label }}</label>
+        <noscript><button type="submit" name="switch" value="{{ switch.name }}" class="btn btn-sm btn-link">Switch</button></noscript>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if session.scenario != "random" and session.weight_mode != "equal" or has_previous %}
+    <div class="d-flex flex-wrap gap-2 mb-4">
+      {% if has_previous %}
+      <a class="btn btn-sm btn-outline-secondary" href="?previous=1"><i class="bi bi-clock-history" aria-hidden="true"></i>Apply previous settings</a>
+      {% endif %}
+      {% if session.scenario != "random" and session.weight_mode != "equal" %}
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-importance-reset><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>Reset</button>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% if session.scenario != "random" %}
+      {# Importance as 1-5 blocks, normalised to 100% #}
+      {% if session.weight_mode in "group,hierarchical" %}
+      {% include "partials/section_header.html" with title="Importance of the groups" hint="Click a block: 1 = least, 5 = most important. The bar shows the resulting weights." %}
+      <div class="importance-section card card-body mb-4" data-range="{{ weight_range|yesno:'true,false' }}">
+        <div class="importance-bar mb-3" aria-hidden="true"></div>
+        <div class="row g-3">
+          {% for group in groups %}
+          {% with fname="group_weight_"|add:group %}
+          <div class="col-sm-6">{% include "partials/importance_field.html" with field=form|get_field:fname label=group|capfirst range=weight_range %}</div>
+          {% endwith %}
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+      {% if session.weight_mode == "hierarchical" %}
+      {% include "partials/section_header.html" with title="Importance within each group" hint="The weights of the criteria in a group add up to 100%." %}
+      {% for group in groups %}
+      <div class="importance-section card card-body mb-3" data-range="{{ weight_range|yesno:'true,false' }}" data-colour-index="{{ forloop.counter0 }}">
+        <h3 class="fs-6 mb-2">{{ group|capfirst }}</h3>
+        <div class="importance-bar mb-3" aria-hidden="true"></div>
+        <div class="row g-3">
+          {% for criterion in criteria_by_group|get_item:group %}
+          {% with fname="local_weight_"|add:criterion %}
+          <div class="col-sm-6">{% include "partials/importance_field.html" with field=form|get_field:fname label=criterion range=weight_range %}</div>
+          {% endwith %}
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+      {% elif session.weight_mode == "flat" %}
+      {% include "partials/section_header.html" with title="Importance of the criteria" hint="Click a block: 1 = least, 5 = most important. The bar shows the resulting weights." %}
+      <div class="importance-section card card-body mb-4" data-range="{{ weight_range|yesno:'true,false' }}">
+        <div class="importance-bar mb-3" aria-hidden="true"></div>
+        <div class="row g-3">
+          {% for criterion in criteria %}
+          {% with fname="local_weight_"|add:criterion %}
+          <div class="col-sm-6">{% include "partials/importance_field.html" with field=form|get_field:fname label=criterion range=weight_range %}</div>
+          {% endwith %}
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+    {% endif %}
+
+    {# Thresholds: indifference, preference and veto, as far as they apply #}
+    {% if threshold_columns %}
+    {% include "partials/section_header.html" with title="Thresholds" hint="Thresholds are differences in the unit of the criterion. You can also set them with the sliders of the performance matrix (step 3)." %}
+    <dl class="small mb-3">
+      {% for kind, heading, description in threshold_columns %}
+      <dt>{{ heading }} threshold</dt>
+      <dd class="text-secondary{% if forloop.last %} mb-0{% endif %}">{{ description }}</dd>
+      {% endfor %}
+    </dl>
+    <div class="table-card mb-4">
+      <div class="table-responsive">
+        <table class="table table-sce align-middle">
+          <thead>
+            <tr>
+              <th scope="col">KPI</th>
+              {% for kind, heading, description in threshold_columns %}<th scope="col">{{ heading }}</th>{% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for criterion in criteria %}
+            {% with unit=units|get_item:criterion %}
+            <tr>
+              <th scope="row" class="fw-normal">{{ criterion }}{% if unit %} <span class="text-secondary small">({{ unit }})</span>{% endif %}</th>
+              {% for kind, heading, description in threshold_columns %}
+              {% with fname=kind|add:"_"|add:criterion %}
+              {% with field=form|get_field:fname %}
+              <td>
+                {% if not field %}
+                <span class="text-secondary small" title="Not used for this criterion">—</span>
+                {% elif field.field.choices %}
+                <select id="{{ field.id_for_label }}" name="{{ field.html_name }}" aria-label="{{ heading }} threshold, {{ criterion }}"
+                        class="form-select form-select-sm{% if field.errors %} is-invalid{% endif %}" style="min-width: 110px">
+                  {% for value, label in field.field.choices %}<option value="{{ value }}"{% if field.value|stringformat:"s" == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+                {% if field.errors %}<div class="invalid-feedback">{{ field.errors|join:", " }}</div>{% endif %}
+                {% else %}
+                <div class="input-group input-group-sm{% if field.errors %} has-validation{% endif %}" style="min-width: 110px">
+                  <input type="number" id="{{ field.id_for_label }}" name="{{ field.html_name }}" value="{{ field.value|default_if_none:''|unlocalize }}" min="0" step="any"
+                         aria-label="{{ heading }} threshold, {{ criterion }}"{% if kind == "veto" %} placeholder="no veto"{% endif %}
+                         class="form-control{% if field.errors %} is-invalid{% endif %}">
+                  {% if unit %}<span class="input-group-text">{{ unit }}</span>{% endif %}
+                  {% if field.errors %}<div class="invalid-feedback">{{ field.errors|join:", " }}</div>{% endif %}
+                </div>
+                {% endif %}
+              </td>
+              {% endwith %}
+              {% endwith %}
+              {% endfor %}
+            </tr>
+            {% endwith %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if session.veto_type == "soft" %}
+    {% with field=form.penalty_factor %}
+    <div class="mb-4" style="max-width: 320px">
+      <label for="{{ field.id_for_label }}" class="form-label">Penalty factor</label>
+      <input type="number" id="{{ field.id_for_label }}" name="{{ field.html_name }}" value="{{ field.value|default_if_none:'' }}" min="0" step="0.1" placeholder="e.g. 0.5"
+             class="form-control{% if field.errors %} is-invalid{% endif %}" aria-describedby="penalty-help">
+      <div id="penalty-help" class="form-text">Adjustment factor for vetoed options: 0=hard veto, 1=no veto.</div>
+      {% if field.errors %}<div class="invalid-feedback d-block">{{ field.errors|join:", " }}</div>{% endif %}
+    </div>
+    {% endwith %}
+    {% endif %}
+
+    {% include "partials/wizard_nav.html" with back_url=back_url %}
+  </form>
+</div>
+{% endblock %}
+
+{% block extra_js_end %}
+<script src="{% static 'importance.js' %}"></script>
+<script>
+  /* Switches: post the form with switch=<name>, which keeps the entries */
+  document.querySelectorAll("[data-switch]").forEach(box => {
+    box.addEventListener("change", () => {
+      const input = document.createElement("input");
+      input.type = "hidden";
+      input.name = "switch";
+      input.value = box.dataset.switch;
+      box.form.appendChild(input);
+      box.form.submit();
+    });
+  });
+</script>
+{% endblock %}

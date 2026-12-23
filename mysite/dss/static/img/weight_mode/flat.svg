@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="44" viewBox="0 0 120 44" role="img" aria-label="flat weights">
+  <clipPath id="r"><rect width="120" height="44" rx="4"/></clipPath>
+  <g clip-path="url(#r)">
+  <rect x="0" y="2" width="120" height="16" fill="#e9ecef" stroke="#fff" stroke-width="1.5"/>
+  <rect x="0" y="24" width="30" height="16" fill="#4c6ef5" stroke="#fff" stroke-width="1.5"/>
+  <rect x="30" y="24" width="12" height="16" fill="#748ffc" stroke="#fff" stroke-width="1.5"/>
+  <rect x="42" y="24" width="24" height="16" fill="#099268" stroke="#fff" stroke-width="1.5"/>
+  <rect x="66" y="24" width="18" height="16" fill="#63e6be" stroke="#fff" stroke-width="1.5"/>
+  <rect x="84" y="24" width="8" height="16" fill="#e67700" stroke="#fff" stroke-width="1.5"/>
+  <rect x="92" y="24" width="28" height="16" fill="#ffca0c" stroke="#fff" stroke-width="1.5"/>
+  </g>
+</svg>

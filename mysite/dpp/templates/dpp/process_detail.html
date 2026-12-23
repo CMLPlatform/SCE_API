@@ -5,7 +5,7 @@
 <nav aria-label="breadcrumb">
   <ol class="breadcrumb">
     <li class="breadcrumb-item"><a href="{% url 'dpp:productionline_list' %}">Production lines</a></li>
-    <li class="breadcrumb-item"><a href="{% url 'dpp:production_line_detail' object.production_line.pk %}#processes">{{ object.production_line }}</a></li>
+    <li class="breadcrumb-item"><a href="{% url 'dpp:productionline_detail' object.production_line.pk %}#processes">{{ object.production_line }}</a></li>
     <li class="breadcrumb-item active" aria-current="page">{{ object }}</li>
   </ol>
 </nav>
@@ -19,23 +19,23 @@
       <div class="card-header">Inputs</div>
       <div class="table-responsive">
         <table class="table table-sce mb-0">
-          <thead><tr><th scope="col">Type</th><th scope="col" class="num">Amount</th><th scope="col">Unit</th><th scope="col">Name</th><th scope="col"><span class="visually-hidden">Remove</span></th></tr></thead>
+          <thead><tr><th scope="col">Name</th><th scope="col" class="num">Amount</th><th scope="col">Unit</th><th scope="col">Type</th><th scope="col"><span class="visually-hidden">Remove</span></th></tr></thead>
           <tbody>
             {% for input in inputs %}
             <tr>
-              <td><span class="badge rounded-pill text-bg-light">{{ flow_icons.texts|lookup:input.type|default:input.type }}</span></td>
-              <td class="num"><a href="{% url 'dpp:productexchange_update' input.pk %}" title="Edit this input">{{ input.amount }}</a></td>
-              <td>{{ input.product.model.unit }}</td>
               <td>{{ input.product.model.name }}</td>
+              <td class="num"><a href="{% url 'dpp:productexchange_update' input.pk %}" title="Edit this input">{{ input.amount|sigfig }}</a></td>
+              <td>{{ input.product.model.unit }}</td>
+              <td><span class="badge rounded-pill text-wrap text-bg-light">{{ flow_icons.texts|lookup:input.type|default:input.type }}</span></td>
               <td class="text-end"><a class="btn btn-sm btn-link link-danger btn-icon" href="{% url 'dpp:productexchange_delete' input.pk %}" title="Remove this input" aria-label="Remove {{ input.product.model.name }}"><i class="bi bi-x-lg" aria-hidden="true"></i></a></td>
             </tr>
             {% endfor %}
             {% for bioflow in emissions %}{% if bioflow.direction == 'in' %}
             <tr>
-              <td><span class="badge rounded-pill text-bg-light">Resource extraction</span></td>
-              <td class="num">{{ bioflow.amount }}</td>
-              <td>{{ bioflow.substance.unit }}</td>
               <td>{{ bioflow.substance.name }}</td>
+              <td class="num">{{ bioflow.amount|sigfig }}</td>
+              <td>{{ bioflow.substance.unit }}</td>
+              <td><span class="badge rounded-pill text-wrap text-bg-light">Resource extraction</span></td>
               <td class="text-end"><a class="btn btn-sm btn-link link-danger btn-icon" href="{% url 'dpp:envexchange_delete' bioflow.pk %}" title="Remove this input" aria-label="Remove {{ bioflow.substance.name }}"><i class="bi bi-x-lg" aria-hidden="true"></i></a></td>
             </tr>
             {% endif %}{% endfor %}
@@ -57,30 +57,30 @@
       <div class="card-header">Outputs</div>
       <div class="table-responsive">
         <table class="table table-sce mb-0">
-          <thead><tr><th scope="col">Type</th><th scope="col" class="num">Amount</th><th scope="col">Unit</th><th scope="col">Name</th><th scope="col"><span class="visually-hidden">Action</span></th></tr></thead>
+          <thead><tr><th scope="col">Name</th><th scope="col" class="num">Amount</th><th scope="col">Unit</th><th scope="col">Type</th><th scope="col"><span class="visually-hidden">Action</span></th></tr></thead>
           <tbody>
             <tr class="fw-medium">
-              <td><span class="badge rounded-pill text-bg-primary">Main product</span></td>
-              <td class="num">{{ process.amount }}</td>
-              <td>{{ process.functional_flow.model.unit }}</td>
               <td>{{ process.functional_flow.model.name }}</td>
-              <td class="row-actions text-end">{% if process.functional_flow %}<a href="{% url 'dpp:product_detail' process.functional_flow.pk %}">View</a>{% endif %}</td>
+              <td class="num">{{ process.amount|sigfig }}</td>
+              <td>{{ process.functional_flow.model.unit }}</td>
+              <td><span class="badge rounded-pill text-wrap text-bg-primary">Main product</span></td>
+              <td class="row-actions text-end">{% if process.functional_flow %}<a href="{% url 'dpp:productmodel_detail' process.functional_flow.pk %}">View</a>{% endif %}</td>
             </tr>
             {% for output in outputs %}
             <tr>
-              <td><span class="badge rounded-pill text-bg-light">{{ flow_icons.texts|lookup:output.type|default:output.type }}</span></td>
-              <td class="num">{{ output.amount }}</td>
-              <td>{{ output.product.model.unit }}</td>
               <td>{{ output.product.model.name }}</td>
+              <td class="num">{{ output.amount|sigfig }}</td>
+              <td>{{ output.product.model.unit }}</td>
+              <td><span class="badge rounded-pill text-wrap text-bg-light">{{ flow_icons.texts|lookup:output.type|default:output.type }}</span></td>
               <td class="text-end"><a class="btn btn-sm btn-link link-danger btn-icon" href="{% url 'dpp:productexchange_delete' output.pk %}" title="Remove this output" aria-label="Remove {{ output.product.model.name }}"><i class="bi bi-x-lg" aria-hidden="true"></i></a></td>
             </tr>
             {% endfor %}
             {% for bioflow in emissions %}{% if bioflow.direction == 'out' %}
             <tr>
-              <td><span class="badge rounded-pill text-bg-light">Emission</span></td>
-              <td class="num">{{ bioflow.amount }}</td>
-              <td>{{ bioflow.substance.unit }}</td>
               <td>{{ bioflow.substance.name }} to {{ bioflow.compartment }}</td>
+              <td class="num">{{ bioflow.amount|sigfig }}</td>
+              <td>{{ bioflow.substance.unit }}</td>
+              <td><span class="badge rounded-pill text-wrap text-bg-light">Emission</span></td>
               <td class="text-end"><a class="btn btn-sm btn-link link-danger btn-icon" href="{% url 'dpp:envexchange_delete' bioflow.pk %}" title="Remove this output" aria-label="Remove {{ bioflow.substance.name }}"><i class="bi bi-x-lg" aria-hidden="true"></i></a></td>
             </tr>
             {% endif %}{% endfor %}

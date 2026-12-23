@@ -1,7 +1,8 @@
 """
 Tests for lca.py functions:
   setup_project, ensure_methods, make_transport_exchange, select_supply_chain,
-  convert_dpp_to_brightway, lca_calculations, create_supply_chain_lca
+  convert_dpp_to_brightway, convert_brightway_to_background, lca_calculations,
+  create_supply_chain_lca
 
 All Brightway and Django ORM calls are mocked so the suite runs without
 a live database or Ecoinvent licence.
@@ -14,11 +15,17 @@ from django.test import SimpleTestCase, TestCase
 import datetime
 from types import SimpleNamespace
 from unittest.mock import Mock, MagicMock, patch
-from ..models import CONVERSIONS, ImpactCategory, ImpactIndicator, IndicatorSet, ProductModel, Transport
+from ..models import (
+    Activity, BackgroundProcess, CONVERSIONS, EnvExchange,
+    ImpactCategory, ImpactIndicator, IndicatorSet,
+    ProductExchange, ProductModel, SecondaryProduct, Transport,
+)
 from dpp.lca import (
     BIOSPHERE, ECOINVENT, BAFU_DB, BONSAI_DB,
     setup_project, ensure_methods, make_transport_exchange, select_supply_chain,
-    convert_dpp_to_brightway, lca_calculations, create_supply_chain_lca,
+    convert_dpp_to_brightway, convert_brightway_to_background, lca_calculations,
+    create_supply_chain_lca, find_waste_treatment, _assign_waste_treatment_markets,
+    _find_waste_treatment_market,
     DppDataError, select_methods, translate_biosphere_flow, emission_amount,
 )
 
@@ -269,6 +276,22 @@ class TestSelectSupplyChain(TestCase):
         assert upstream_proc in result
         assert len(result) == 2
 
+    def test_waste_flow_traverses_its_treatment_market(self):
+        root_proc = make_process(pk=1)
+        waste_flow = SimpleNamespace(id=20)
+        waste_exchange = MagicMock()
+        waste_exchange.product = waste_flow
+        root_proc.prod_exchanges.all.return_value = [waste_exchange]
+        root_flow = make_flow(pk=10, produced_by=root_proc)
+
+        market = make_process(pk=2)
+        market.prod_exchanges.all.return_value = []
+        with patch("dpp.lca._find_waste_treatment_market", return_value=market):
+            result = select_supply_chain(root_flow)
+
+        assert root_proc in result
+        assert market in result
+
     def test_cycle_is_not_infinite(self):
         """Visited-set prevents infinite loops on circular references."""
         proc = make_process(pk=1)
@@ -321,8 +344,8 @@ class TestConvertDppToBrightway(TestCase):
 
         proc = make_process(pk=42, name="my proc", unit="kg")
 
-        with patch("dpp.models.ProductExchange") as MockPE, \
-             patch("dpp.models.EnvExchange") as MockEE:
+        with patch("dpp.lca.ProductExchange") as MockPE, \
+             patch("dpp.lca.EnvExchange") as MockEE:
 
             MockPE.objects.filter.return_value = []
             MockEE.objects.filter.return_value = []
@@ -335,8 +358,8 @@ class TestConvertDppToBrightway(TestCase):
         """The activity must always have a production exchange."""
         proc = make_process(pk=1, unit="kg", amount=2.0)
 
-        with patch("dpp.models.ProductExchange") as MockPE, \
-             patch("dpp.models.EnvExchange") as MockEE:
+        with patch("dpp.lca.ProductExchange") as MockPE, \
+             patch("dpp.lca.EnvExchange") as MockEE:
 
             MockPE.objects.filter.return_value = []
             MockEE.objects.filter.return_value = []
@@ -352,8 +375,8 @@ class TestConvertDppToBrightway(TestCase):
         """Processes with a mass-unit functional flow should be 'Raw material acquisition'."""
         proc = make_process(pk=1, unit="kg")
 
-        with patch("dpp.models.ProductExchange") as MockPE, \
-             patch("dpp.models.EnvExchange") as MockEE:
+        with patch("dpp.lca.ProductExchange") as MockPE, \
+             patch("dpp.lca.EnvExchange") as MockEE:
             MockPE.objects.filter.return_value = []
             MockEE.objects.filter.return_value = []
             result = convert_dpp_to_brightway([proc], "db")
@@ -364,8 +387,8 @@ class TestConvertDppToBrightway(TestCase):
         """Processes with unit 'pcs' (not a resource unit) should be 'Manufacturing'."""
         proc = make_process(pk=1, unit="pcs")
 
-        with patch("dpp.models.ProductExchange") as MockPE, \
-             patch("dpp.models.EnvExchange") as MockEE:
+        with patch("dpp.lca.ProductExchange") as MockPE, \
+             patch("dpp.lca.EnvExchange") as MockEE:
             MockPE.objects.filter.return_value = []
             MockEE.objects.filter.return_value = []
             result = convert_dpp_to_brightway([proc], "db")
@@ -383,14 +406,265 @@ class TestConvertDppToBrightway(TestCase):
         pe.product.model.unit = "kg"
         pe.product.manufacturing_info = external_proc   # not in [proc]
 
-        with patch("dpp.models.ProductExchange") as MockPE, \
-             patch("dpp.models.EnvExchange") as MockEE:
+        with patch("dpp.lca.ProductExchange") as MockPE, \
+             patch("dpp.lca.EnvExchange") as MockEE:
             MockPE.objects.filter.return_value = [pe]
             MockEE.objects.filter.return_value = []
             result = convert_dpp_to_brightway([proc], "db")
 
         tech_excs = [e for e in result[("db", 1)]["exchanges"] if e["type"] == "technosphere"]
         assert len(tech_excs) == 0
+
+    def test_waste_direction_is_inverted_and_uses_its_treatment_market(self):
+        proc = make_process(pk=1, unit="kg")
+        market = make_process(pk=2, unit="kg", database=BAFU_DB)
+        market.db_code = "matched-treatment"
+        waste_exchange = MagicMock()
+        waste_exchange.direction = "out"
+        waste_exchange.type = "waste"
+        waste_exchange.amount = 2.5
+        waste_exchange.product.model.unit = "kg"
+
+        def exchanges_for_process(process):
+            return [waste_exchange] if process is proc else []
+
+        def background_by_pk(**kwargs):
+            """The market is a stored BackgroundProcess in an installed database."""
+            found = MagicMock()
+            found.first.return_value = market if kwargs.get("pk") == market.pk else None
+            return found
+
+        self.mock_bwd.databases = {BAFU_DB: {}}
+        with patch("dpp.lca.ProductExchange") as MockPE, \
+             patch("dpp.lca.EnvExchange") as MockEE, \
+             patch("dpp.lca.BackgroundProcess.objects") as MockBP, \
+             patch("dpp.lca._find_waste_treatment_market", return_value=market):
+            MockBP.filter.side_effect = background_by_pk
+            MockPE.objects.filter.side_effect = lambda **kwargs: exchanges_for_process(
+                kwargs["process"]
+            )
+            MockEE.objects.filter.return_value = []
+            result = convert_dpp_to_brightway([proc, market], "foreground")
+
+        waste_tech_exchanges = [
+            exchange
+            for exchange in result[("foreground", 1)]["exchanges"]
+            if exchange["type"] == "technosphere"
+        ]
+        self.assertEqual(len(waste_tech_exchanges), 1)
+        self.assertEqual(waste_tech_exchanges[0]["input"], (BAFU_DB, "matched-treatment"))
+        self.assertEqual(waste_tech_exchanges[0]["amount"], 2.5)
+
+
+class TestWasteTreatmentLookup(TestCase):
+    def setUp(self):
+        self.waste = SecondaryProduct.objects.create(
+            name="waste solvent", unit="kg", is_waste=True
+        )
+        service = ProductModel.objects.create(
+            name="waste treatment service for waste solvent", unit="kg"
+        )
+        self.market = BackgroundProcess.objects.create(
+            name="market for waste treatment: waste solvent",
+            functional_flow=service,
+        )
+        ProductExchange.objects.create(
+            process=self.market,
+            product=self.waste,
+            amount=1,
+            direction="in",
+            type="waste",
+        )
+
+    def test_specific_lookup_falls_back_to_municipal_solid_waste_incineration(self):
+        fallback = MagicMock()
+        database = MagicMock()
+        with patch(
+            "dpp.lca.find_bg_activity", side_effect=[None, fallback]
+        ) as find_activity:
+            result = find_waste_treatment(database, self.waste)
+
+        self.assertIs(result, fallback)
+        self.assertEqual(
+            find_activity.call_args_list[1].args[2],
+            ("disposal", "municipal solid waste", "incineration"),
+        )
+
+    def test_market_is_assigned_the_matched_brightway_activity(self):
+        activity = MagicMock()
+        activity.key = (BAFU_DB, "waste-treatment-42")
+        with patch("dpp.lca.bwd.databases", {BAFU_DB: True}), \
+             patch(
+                "dpp.lca.find_waste_treatment", return_value=activity
+             ) as find_treatment:
+            _assign_waste_treatment_markets([self.market])
+
+        self.market.refresh_from_db()
+        self.assertEqual(self.market.database, BAFU_DB)
+        self.assertEqual(self.market.db_code, "waste-treatment-42")
+        find_treatment.assert_called_once()
+        self.assertEqual(find_treatment.call_args.args[0], BAFU_DB)
+        self.assertEqual(find_treatment.call_args.args[1].pk, self.waste.pk)
+
+    def test_market_linked_by_the_user_is_kept(self):
+        self.market.database, self.market.db_code = "ecoinvent-3.10", "recycling-7"
+        self.market.save()
+        with patch("dpp.lca.bwd.databases", {}), \
+             patch("dpp.lca.find_waste_treatment") as find_treatment:
+            _assign_waste_treatment_markets([self.market])  # no background needed
+
+        find_treatment.assert_not_called()
+        self.market.refresh_from_db()
+        self.assertEqual((self.market.database, self.market.db_code), ("ecoinvent-3.10", "recycling-7"))
+
+    def test_finds_market_through_its_waste_input(self):
+        self.assertEqual(_find_waste_treatment_market(self.waste), self.market)
+
+    def test_market_of_manually_added_waste_is_assigned(self):
+        """A waste that the user added is a plain ProductModel, not a SecondaryProduct."""
+        scrap = ProductModel.objects.create(name="Aluminium scrap", unit="kg")
+        ProductExchange.objects.create(
+            process=Activity.objects.create(name="cutting"), product=scrap,
+            amount=0.1, direction="out", type="waste",
+        )
+        market = _find_waste_treatment_market(scrap)
+        activity = MagicMock()
+        activity.key = (BAFU_DB, "scrap-treatment")
+        with patch("dpp.lca.bwd.databases", {BAFU_DB: True}), \
+             patch("dpp.lca.find_waste_treatment", return_value=activity):
+            _assign_waste_treatment_markets([market])
+
+        market.refresh_from_db()
+        self.assertEqual((market.database, market.db_code), (BAFU_DB, "scrap-treatment"))
+
+class TestConvertBrightwayToBackground(TestCase):
+    def make_activity(self, code, exchanges, name="activity", comment=""):
+        activity = MagicMock()
+        fields = {
+            "code": code,
+            "name": name,
+            "comment": comment,
+        }
+        activity.get.side_effect = lambda key, default=None: fields.get(key, default)
+        activity.exchanges.return_value = exchanges
+        activity.key = ("source_db", code)
+        return activity
+
+    def make_database(self, *activities):
+        database = MagicMock()
+        database.name = "source_db"
+        database.__iter__.return_value = iter(activities)
+        return database
+
+    def test_creates_individual_service_flows_from_production_exchanges(self):
+        production = {
+            "type": "production",
+            "name": "reference product",
+            "unit": "kg",
+            "amount": 2.5,
+        }
+        activity = self.make_activity(
+            "activity-1",
+            [
+                production,
+                {"type": "technosphere", "name": "input", "unit": "kg", "amount": 3},
+                {"type": "biosphere", "name": "emission", "unit": "kg", "amount": 4},
+            ],
+            name="market activity",
+            comment="Imported comment",
+        )
+        second_activity = self.make_activity(
+            "activity-2",
+            [{
+                "type": "production",
+                "name": "second product",
+                "unit": "MJ",
+                "amount": 1,
+            }],
+            name="second activity",
+        )
+        database = self.make_database(activity, second_activity)
+
+        with patch("dpp.lca.bwd.Database", return_value=database) as get_database:
+            processes = convert_brightway_to_background("source_db")
+
+        get_database.assert_called_once_with("source_db")
+        self.assertEqual(len(processes), 2)
+        process = processes[0]
+        self.assertEqual(process.name, "market activity")
+        self.assertEqual(process.description, "Imported comment")
+        self.assertEqual(process.amount, 2.5)
+        self.assertEqual(process.database, "source_db")
+        self.assertEqual(process.db_code, "activity-1")
+        self.assertIsNone(process.facility)
+
+        functional_flow = process.functional_flow.productmodel
+        self.assertEqual(functional_flow.name, "reference product")
+        self.assertEqual(functional_flow.unit, "kg")
+        second_flow = processes[1].functional_flow.productmodel
+        self.assertEqual(second_flow.name, "second product")
+        self.assertEqual(second_flow.unit, "MJ")
+        self.assertNotEqual(functional_flow.pk, second_flow.pk)
+        self.assertEqual(ProductModel.objects.count(), 2)
+        self.assertEqual(ProductExchange.objects.count(), 0)
+        self.assertEqual(EnvExchange.objects.count(), 0)
+        self.assertEqual(Transport.objects.count(), 0)
+
+    def test_refreshes_matching_process_and_functional_flow(self):
+        functional_flow = ProductModel.objects.create(
+            name="old product", unit="pcs"
+        )
+        process = BackgroundProcess.objects.create(
+            name="old activity",
+            description="old comment",
+            amount=1,
+            functional_flow=functional_flow,
+            database="source_db",
+            db_code="activity-1",
+        )
+        activity = self.make_activity(
+            "activity-1",
+            [{
+                "type": "production",
+                "product": "new product",
+                "unit": "MJ",
+                "amount": 4,
+            }],
+            name="new activity",
+            comment="new comment",
+        )
+
+        result = convert_brightway_to_background(self.make_database(activity))
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].pk, process.pk)
+        process.refresh_from_db()
+        functional_flow.refresh_from_db()
+        self.assertEqual(process.name, "new activity")
+        self.assertEqual(process.description, "new comment")
+        self.assertEqual(process.amount, 4)
+        self.assertEqual(functional_flow.name, "new product")
+        self.assertEqual(functional_flow.unit, "MJ")
+        self.assertEqual(BackgroundProcess.objects.count(), 1)
+        self.assertEqual(ProductModel.objects.count(), 1)
+
+    def test_requires_exactly_one_production_exchange(self):
+        for exchanges in (
+            [],
+            [
+                {"type": "production", "name": "first", "unit": "kg", "amount": 1},
+                {"type": "production", "name": "second", "unit": "kg", "amount": 1},
+            ],
+        ):
+            with self.subTest(exchange_count=len(exchanges)):
+                activity = self.make_activity("activity-1", exchanges)
+                with self.assertRaisesRegex(
+                    ValueError, "must have exactly one production exchange"
+                ):
+                    convert_brightway_to_background(self.make_database(activity))
+
+        self.assertEqual(BackgroundProcess.objects.count(), 0)
+        self.assertEqual(ProductModel.objects.count(), 0)
 
 class MockTransports:
     """
@@ -446,8 +720,8 @@ class TestEmissionsInTheMethodsBiosphere(TestCase):
              patch("dpp.lca.get_biosphere_db"), \
              patch("dpp.lca.find_biosphere_flow", return_value=self.EI), \
              patch("dpp.lca._ecoinvent_to_ef_codes", return_value=mapping), \
-             patch("dpp.models.ProductExchange") as MockPE, \
-             patch("dpp.models.EnvExchange") as MockEE:
+             patch("dpp.lca.ProductExchange") as MockPE, \
+             patch("dpp.lca.EnvExchange") as MockEE:
             mock_bwd.databases = {}
             mock_bwd.get_activity.return_value = {"unit": "kilogram"}
             MockPE.objects.filter.return_value = []
@@ -700,9 +974,9 @@ class TestCreateSupplyChainLca(TestCase):
              patch("dpp.lca.lca_calculations", return_value=[
                  (("EF v3.1", "climate change", "GWP100"), 2.0, "kg CO2 eq")
              ]), \
-             patch("dpp.models.SustainabilityEvaluation") as MockEval, \
-             patch("dpp.models.SustainabilityScore") as MockScore, \
-             patch("dpp.models.ImpactIndicator") as MockII:
+             patch("dpp.lca.SustainabilityEvaluation") as MockEval, \
+             patch("dpp.lca.SustainabilityScore") as MockScore, \
+             patch("dpp.lca.ImpactIndicator") as MockII:
 
             mock_em.return_value = MagicMock(name="method_set")
             MockEval.objects.get_or_create.return_value = (MagicMock(), True)
@@ -730,9 +1004,9 @@ class TestCreateSupplyChainLca(TestCase):
              patch("dpp.lca.lca_calculations", return_value=[
                  (("EF v3.1", "climate change", "GWP100"), 2.0, "kg CO2 eq")
              ]), \
-             patch("dpp.models.SustainabilityEvaluation") as MockEval, \
-             patch("dpp.models.SustainabilityScore") as MockScore, \
-             patch("dpp.models.ImpactIndicator") as MockII:
+             patch("dpp.lca.SustainabilityEvaluation") as MockEval, \
+             patch("dpp.lca.SustainabilityScore") as MockScore, \
+             patch("dpp.lca.ImpactIndicator") as MockII:
 
             mock_em.return_value = MagicMock(name="method_set")
             # created=False -> evaluation already existed

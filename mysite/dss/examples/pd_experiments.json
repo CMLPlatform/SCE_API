@@ -7,8 +7,20 @@
     "laserPowerkW": 4.0,
     "weldingStationPowerkW": 12.0,
     "consumables": [
-      {"name": "Argon", "flowRate": 1.2, "unit": "m3/h"},
-      {"name": "Aluminium filler wire", "flowRate": 0.30, "unit": "kg/h"}
+      {
+        "name": "Argon",
+        "flowRate": 1.2,
+        "unit": "m3/h",
+        "transport_mode": "truck",
+        "transport_km": 300
+      },
+      {
+        "name": "Aluminium filler wire",
+        "flowRate": 0.3,
+        "unit": "kg/h",
+        "transport_mode": "truck",
+        "transport_km": 500
+      }
     ],
     "qualityParameters": [
       {"name": "Porosity", "value": 1.8, "target": "min"},
@@ -24,8 +36,20 @@
     "laserPowerkW": 5.0,
     "weldingStationPowerkW": 12.0,
     "consumables": [
-      {"name": "Argon", "flowRate": 1.2, "unit": "m3/h"},
-      {"name": "Aluminium filler wire", "flowRate": 0.36, "unit": "kg/h"}
+      {
+        "name": "Argon",
+        "flowRate": 1.2,
+        "unit": "m3/h",
+        "transport_mode": "truck",
+        "transport_km": 300
+      },
+      {
+        "name": "Aluminium filler wire",
+        "flowRate": 0.36,
+        "unit": "kg/h",
+        "transport_mode": "truck",
+        "transport_km": 500
+      }
     ],
     "qualityParameters": [
       {"name": "Porosity", "value": 2.6, "target": "min"},
@@ -41,8 +65,20 @@
     "laserPowerkW": 3.5,
     "weldingStationPowerkW": 12.0,
     "consumables": [
-      {"name": "Argon", "flowRate": 0.9, "unit": "m3/h"},
-      {"name": "Aluminium filler wire", "flowRate": 0.24, "unit": "kg/h"}
+      {
+        "name": "Argon",
+        "flowRate": 0.9,
+        "unit": "m3/h",
+        "transport_mode": "truck",
+        "transport_km": 300
+      },
+      {
+        "name": "Aluminium filler wire",
+        "flowRate": 0.24,
+        "unit": "kg/h",
+        "transport_mode": "truck",
+        "transport_km": 500
+      }
     ],
     "qualityParameters": [
       {"name": "Porosity", "value": 1.1, "target": "min"},
@@ -58,8 +94,20 @@
     "laserPowerkW": 4.5,
     "weldingStationPowerkW": 12.0,
     "consumables": [
-      {"name": "Nitrogen", "flowRate": 1.5, "unit": "m3/h"},
-      {"name": "Aluminium filler wire", "flowRate": 0.33, "unit": "kg/h"}
+      {
+        "name": "Nitrogen",
+        "flowRate": 1.5,
+        "unit": "m3/h",
+        "transport_mode": "truck",
+        "transport_km": 300
+      },
+      {
+        "name": "Aluminium filler wire",
+        "flowRate": 0.33,
+        "unit": "kg/h",
+        "transport_mode": "truck",
+        "transport_km": 500
+      }
     ],
     "qualityParameters": [
       {"name": "Porosity", "value": 3.4, "target": "min"},

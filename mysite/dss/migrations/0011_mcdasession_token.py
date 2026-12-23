@@ -13,7 +13,7 @@ def fill_tokens(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("dss", "0009_delete_localorder_group_order"),
+        ("dss", "0010_alter_mcdasession_choices"),
     ]
 
     operations = [

@@ -1,0 +1,131 @@
+[
+  {
+    "experimentId": 201,
+    "weldLength": 2400,
+    "weldSpeed": 120,
+    "country": "UK",
+    "laserPowerkW": 4.5,
+    "consumables": [
+      {
+        "name": "Argon",
+        "flowRate": 1.2,
+        "unit": "m3/h",
+        "transport_mode": "truck",
+        "transport_km": 300
+      },
+      {
+        "name": "Aluminium filler wire",
+        "flowRate": 0.33,
+        "unit": "kg/h",
+        "transport_mode": "truck",
+        "transport_km": 500
+      }
+    ],
+    "materials": [
+      {
+        "name": "Aluminium sheet",
+        "weight": 1.85,
+        "transport_mode": "truck",
+        "transport_km": 800
+      }
+    ],
+    "qualityParameters": [
+      {
+        "name": "Porosity",
+        "value": 2.0,
+        "target": "min"
+      },
+      {
+        "name": "Tensile strength",
+        "value": 180,
+        "target": "max"
+      }
+    ]
+  },
+  {
+    "experimentId": 202,
+    "weldLength": 2400,
+    "weldSpeed": 120,
+    "country": "DE",
+    "laserPowerkW": 4.5,
+    "consumables": [
+      {
+        "name": "Argon",
+        "flowRate": 1.2,
+        "unit": "m3/h",
+        "transport_mode": "truck",
+        "transport_km": 300
+      },
+      {
+        "name": "Aluminium filler wire",
+        "flowRate": 0.33,
+        "unit": "kg/h",
+        "transport_mode": "truck",
+        "transport_km": 500
+      }
+    ],
+    "materials": [
+      {
+        "name": "Aluminium sheet",
+        "weight": 1.85,
+        "transport_mode": "truck",
+        "transport_km": 800
+      }
+    ],
+    "qualityParameters": [
+      {
+        "name": "Porosity",
+        "value": 1.6,
+        "target": "min"
+      },
+      {
+        "name": "Tensile strength",
+        "value": 184,
+        "target": "max"
+      }
+    ]
+  },
+  {
+    "experimentId": 203,
+    "weldLength": 2400,
+    "weldSpeed": 100,
+    "country": "IT",
+    "laserPowerkW": 4.0,
+    "consumables": [
+      {
+        "name": "Argon",
+        "flowRate": 1.0,
+        "unit": "m3/h",
+        "transport_mode": "truck",
+        "transport_km": 300
+      },
+      {
+        "name": "Aluminium filler wire",
+        "flowRate": 0.3,
+        "unit": "kg/h",
+        "transport_mode": "truck",
+        "transport_km": 500
+      }
+    ],
+    "materials": [
+      {
+        "name": "Aluminium sheet",
+        "weight": 1.85,
+        "transport_mode": "truck",
+        "transport_km": 800
+      }
+    ],
+    "qualityParameters": [
+      {
+        "name": "Porosity",
+        "value": 2.4,
+        "target": "min"
+      },
+      {
+        "name": "Tensile strength",
+        "value": 178,
+        "target": "max"
+      }
+    ]
+  }
+]

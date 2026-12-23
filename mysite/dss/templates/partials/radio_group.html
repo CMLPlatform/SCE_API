@@ -3,8 +3,9 @@
   Variables:
     field   — form field (for id, name, errors)
     label   — display label
-    options — list of dicts: [{value, label, hint}]; hint is optional
-{% endcomment %}
+    options — list of dicts: [{value, label, hint, image}]; hint and image
+              (a static path) are optional
+{% endcomment %}{% load static %}
 <fieldset class="mb-4">
   <legend class="fs-6 fw-medium mb-2">{{ label }}</legend>
   {% if field.errors %}<div class="text-danger small mb-2">{{ field.errors|join:", " }}</div>{% endif %}
@@ -17,10 +18,11 @@
                name="{{ field.html_name }}"
                value="{{ opt.value }}"
                {% if field.value == opt.value %}checked{% endif %}>
-        <span>
+        <span class="flex-grow-1">
           <span class="d-block fw-medium">{{ opt.label }}</span>
           {% if opt.hint %}<span class="option-hint">{{ opt.hint }}</span>{% endif %}
         </span>
+        {% if opt.image %}<img class="option-image" src="{% static opt.image %}" alt="" aria-hidden="true" width="120" height="44">{% endif %}
       </label>
     </div>
     {% endfor %}
