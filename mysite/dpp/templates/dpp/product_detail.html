@@ -107,21 +107,6 @@
       </div>
     </div>
   </div>
-  <div class="bg-white rounded-lg shadow-md overflow-hidden">
-    <h2 class="px-4 text-xl font-semibold">Componets with missing BoM</h2>
-    <table>
-    <tbody class="{% cycle 'bg-gray-50' 'bg-white' %} divide-gray-200">
-      {% for flow in missing_bom %}
-      <tr>
-        <td class="px-3 py-1">Type: {{flow.type}}</td>
-        <td class="px-3 py-1"><a href="{% url app_label|add:':productmodel_detail' flow.product.pk %}">{{flow.product.model.name}}</a></td>
-      </tr>
-      {% empty%}
-      <tr class="px-3 py-1">None</tr>
-      {% endfor %}
-    </tbody>
-    </table>
-  </div>
 
   {# ── DPP details ── #}
   <div class="tab-pane fade" id="dpp" role="tabpanel" tabindex="0">
