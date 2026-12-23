@@ -111,7 +111,7 @@ class TestSerializers(TestCase):
 
         self.assertFalse(serializer.is_valid())
 
-    def test_thresholds_are_percentages(self):
+    def test_thresholds_are_absolute(self):
         data = {
             "decision_matrix": {"a": {"criterion": 1}, "b": {"criterion": 2}},
             "directions": {"criterion": "max"},
@@ -119,15 +119,15 @@ class TestSerializers(TestCase):
             "method": "promethee",
             "weight_mode": "equal",
             "groups": {"group": ["criterion"]},
-            "thresholds": {"criterion": [5, 20]},
+            "thresholds": {"criterion": [5, 1500]},
             "veto_type": "hard",
-            "veto_thresholds": {"criterion": 50},
+            "veto_thresholds": {"criterion": 5000},
         }
         serializer = McdaRequestSerializer(data=data)
         self.assertTrue(serializer.is_valid(), serializer.errors)
-        self.assertEqual(serializer.validated_data["veto_thresholds"], {"criterion": 50})
-        for field, value in [("thresholds", {"criterion": [5, 1500]}),
-                             ("veto_thresholds", {"criterion": 1010}),
+        self.assertEqual(serializer.validated_data["veto_thresholds"], {"criterion": 5000})
+        for field, value in [("thresholds", {"criterion": [-1, 2]}),
+                             ("veto_thresholds", {"criterion": -1}),
                              ("veto_thresholds", {"criterion": [10, 20]})]:
             serializer = McdaRequestSerializer(data={**data, field: value})
             self.assertFalse(serializer.is_valid(), value)

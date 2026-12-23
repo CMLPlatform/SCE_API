@@ -112,7 +112,7 @@ class McdaCalculationViewTest(APITestCase):
             "group_weights": {"group1": 1.0},
             "local_weights": {"group1": {"crit1": 0.4, "crit2": 0.6}},
             "crit_weights": {"crit1": 0.6, "crit2": 0.4},
-            "thresholds": {"crit1": (0.5, 5), "crit2": (1, 6)},
+            "thresholds": {"crit1": (0.2, 0.5), "crit2": (1, 4)},
             "veto_type": "soft",
             "veto_thresholds": {"crit1": 6, "crit2": 7},
             "penalty_factor": 0.5,
@@ -144,8 +144,8 @@ class McdaCalculationViewTest(APITestCase):
             "local_ranks": {"group1": {"crit1": ["nonsense"]}},
             "crit_ranks": {"crit1": 1, "crit2": 2},
         }
-        # alt1 is better by 10-20 % on crit1 (preference threshold 5 %) and by 25 % on
-        # crit2 (6 %), so it is fully preferred whatever the weights: net flows are +-1.
+        # alt1 is better by 1-2 on crit1 (preference threshold 0.5) and by 5 on
+        # crit2 (4), so it is fully preferred whatever the weights: net flows are +-1.
         self.expected_result = {
             'alt1': {'score': 1.0, 'rank': 1.0},
             'alt2': {'score': -1.0, 'rank': 2.0},

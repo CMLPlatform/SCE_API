@@ -6,8 +6,9 @@ register = template.Library()
 
 @register.filter
 def get_field(form, field_name: str):
-    """{{ form|get_field:"group_weight_economic" }} → the BoundField."""
-    return form[field_name]
+    """{{ form|get_field:"group_weight_economic" }} → the BoundField, or None
+    if the form has no such field."""
+    return form[field_name] if field_name in form.fields else None
  
 @register.filter
 def get_item(dict, key):

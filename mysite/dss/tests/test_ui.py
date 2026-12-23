@@ -171,6 +171,35 @@ class PdFlowTests(TestCase):
         session.refresh_from_db()
         self.assertEqual(session.status, "calculated")
 
+    def test_threshold_sliders_in_the_matrix(self):
+        session = self.start()
+        response = self.client.get(self.matrix_url(session))
+        rows = {row["criterion"].name: row for row in response.context["rows"]}
+        energy = rows["Process energy use"]
+        values = [alt.values["Process energy use"] for alt in session.alternatives.all()]
+        sliders = energy["sliders"]
+        self.assertAlmostEqual(sliders["max"], max(values) - min(values))
+        self.assertAlmostEqual(sliders["q"], min(sliders["max"], round(0.05 * min(values), 4)), places=3)
+        self.assertContains(response, 'data-slider="q"')
+        self.assertContains(response, 'id="thresholds-form"')
+        # "Set preferences" saves the sliders and goes to step 4
+        pk = energy["criterion"].pk
+        response = self.client.post(self.matrix_url(session), {
+            "action": "thresholds", f"indifference_{pk}": "0.01", f"preference_{pk}": "0.02",
+            f"veto_{pk}": "",
+        })
+        self.assertRedirects(response, reverse("dss_ui:set-mcda", kwargs={"token": session.token, "part": 1}))
+        session.refresh_from_db()
+        self.assertEqual(session.thresholds["Process energy use"], [0.01, 0.02])
+        self.assertNotIn("Process energy use", session.veto_thresholds)
+        self.assertEqual(set(session.thresholds), {c.name for c in session.criteria})
+        # Thresholds that decrease are refused
+        response = self.client.post(self.matrix_url(session), {
+            "action": "thresholds", f"indifference_{pk}": "0.03", f"preference_{pk}": "0.02"})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Must be at least the indifference threshold")
+
+
     def test_mcda_defaults_prefill_the_next_session(self):
         session = self.start()
         McdaDefaults.objects.create(user=self.user, values={
@@ -191,8 +220,13 @@ class PdFlowTests(TestCase):
         response = self.client.get(part(2) + "?previous=1")
         initial = response.context["form"].initial
         self.assertEqual(initial["local_weight_Process energy use"], 0.75)
-        self.assertEqual((initial["indifference_Process energy use"], initial["preference_Process energy use"],
-                          initial["veto_Process energy use"]), (5, 20, 50))
+        # Thresholds are not taken from the defaults (other units of values), but
+        # are the session's own: the defaults of step 3
+        session.refresh_from_db()
+        q, p = session.thresholds["Process energy use"]
+        self.assertEqual((initial["indifference_Process energy use"], initial["preference_Process energy use"]),
+                         (q, p))
+        self.assertNotEqual((q, p), (5, 20))
         self.assertNotIn("local_weight_Operating costs", initial)  # Not in the defaults
 
     def test_part_2_is_skipped_without_weights_or_thresholds(self):
@@ -200,7 +234,8 @@ class PdFlowTests(TestCase):
         part = lambda n: reverse("dss_ui:set-mcda", kwargs={"token": session.token, "part": n})
         response = self.client.post(part(1), SIMPLEST_SETUP)  # Equal weights, no thresholds
         session.refresh_from_db()
-        self.assertEqual(session.thresholds, {c.name: 0.0 for c in session.criteria})
+        # The default thresholds of step 3 are kept (not used by the simple method)
+        self.assertEqual(set(session.thresholds), {c.name for c in session.criteria})
         if session.has_uncertain_values():
             self.assertRedirects(response, part(3))
             self.assertEqual(self.client.get(part(3)).context["back_url"], part(1))
@@ -483,7 +518,7 @@ class PresentationTests(TestCase):
 
 class ThresholdPageTests(TestCase):
     """Step 4.2 with PROMETHEE and a veto: one table with indifference,
-    preference and veto thresholds, as percentages."""
+    preference and veto thresholds, in the unit of the criterion."""
 
     def setUp(self):
         user = make_user()
@@ -499,7 +534,7 @@ class ThresholdPageTests(TestCase):
         response = self.client.get(self.url)
         self.assertEqual([kind for kind, *_ in response.context["threshold_columns"]],
                          ["indifference", "preference", "veto"])
-        self.assertContains(response, '<span class="input-group-text">%</span>', count=3)
+        self.assertContains(response, '<span class="input-group-text">EUR</span>', count=3)
         self.assertContains(response, "<dt>Preference threshold</dt>", html=True)
         self.assertNotContains(response, "Target")
 
@@ -514,14 +549,14 @@ class ThresholdPageTests(TestCase):
         self.assertRedirects(self.client.get(self.url),
                              reverse("dss_ui:set-mcda", kwargs={"token": self.session.token, "part": 1}))
 
-    def test_invalid_percentages_are_shown(self):
+    def test_invalid_thresholds_are_shown(self):
         response = self.client.post(self.url, {"indifference_cost": "20", "preference_cost": "5",
-                                               "veto_cost": "1500"})
+                                               "veto_cost": "-1"})
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Must be at least the indifference threshold")
-        self.assertContains(response, "Percentages must be between 0 and 1000.")
+        self.assertContains(response, "Ensure this value is greater than or equal to 0.")
 
-    def test_valid_percentages_are_saved(self):
+    def test_valid_thresholds_are_saved(self):
         self.client.post(self.url, {"indifference_cost": "5", "preference_cost": "20", "veto_cost": "40"})
         self.session.refresh_from_db()
         self.assertEqual(self.session.thresholds, {"cost": [5, 20]})

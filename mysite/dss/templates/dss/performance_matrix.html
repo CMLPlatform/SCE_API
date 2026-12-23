@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load dss_tags %}
+{% load dss_tags static %}
 {% block title %}Step 3: Performance matrix{% endblock %}
 
 {% block content %}
@@ -11,6 +11,7 @@
       <p class="page-subtitle">Per criterion, green is the best and red the worst of the alternatives. Ranges are uncertain values; the colour uses their midpoint. Click a row with <span class="badge rounded-pill text-bg-warning">enter values</span> or <i class="bi bi-pencil" aria-label="a pencil"></i> to enter the values that the calculation cannot provide.</p>
     </div>
     <div class="page-actions">
+      <a class="btn btn-outline-secondary" href="{% url 'dss_ui:criteria' token=session.token %}"><i class="bi bi-arrow-left" aria-hidden="true"></i>Change criteria</a>
       <form method="post" action="{% url 'dss_ui:calculate' token=session.token %}">
         {% csrf_token %}
         <button type="submit" class="btn btn-outline-secondary"><i class="bi bi-arrow-repeat" aria-hidden="true"></i>Calculate again</button>
@@ -22,6 +23,16 @@
   <div class="alert alert-warning"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ warning }}</div>
   {% endfor %}
 
+  <details class="small text-secondary mb-3">
+    <summary>How do the threshold sliders work?</summary>
+    <p class="mt-2 mb-1">The thresholds are differences between two alternatives, in the unit of the criterion. The sliders go from 0 to the difference between the highest and lowest value.</p>
+    <ul class="mb-0">
+      <li><strong>Indifference</strong> (left handle): smaller differences are ignored. <strong>Preference</strong> (right handle): from this difference on, the better alternative is fully preferred. In between, the preference grows step by step. They are used by the intermediate and advanced comparison settings of step 4.</li>
+      <li><strong>Veto</strong>: an alternative that is worse than another by at least this much is penalised or excluded, if you choose a veto in step 4. At the far right: no veto on this criterion.</li>
+      <li>The defaults are 5 %, 50 % and 100 % of the value of the best alternative. Yes/no criteria have no thresholds; low/medium/high criteria only a veto.</li>
+    </ul>
+  </details>
+
   {% include "partials/performance_table.html" with editable=True %}
 
   <div class="d-flex justify-content-between align-items-center mt-4 pt-3 border-top">
@@ -32,8 +43,17 @@
       <button type="button" class="btn btn-primary" disabled aria-describedby="unfilled-note">Set preferences<i class="bi bi-arrow-right" aria-hidden="true"></i></button>
     </div>
     {% else %}
-    <a class="btn btn-primary" href="{% url 'dss_ui:set-mcda' token=session.token part=1 %}">Set preferences<i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+    <button type="submit" form="thresholds-form" class="btn btn-primary">Set preferences<i class="bi bi-arrow-right" aria-hidden="true"></i></button>
     {% endif %}
   </div>
+  {# The threshold sliders of the table post with this form #}
+  <form id="thresholds-form" method="post">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="thresholds">
+  </form>
 </div>
+{% endblock %}
+
+{% block extra_js_end %}
+<script src="{% static 'threshold_sliders.js' %}"></script>
 {% endblock %}

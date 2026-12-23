@@ -26,7 +26,8 @@ from .catalogue import (
     direction, entries_by_key, is_computable, is_yes_no, load_catalogue, missing_cells, unfilled_cells,
 )
 from .forms import (
-    BaseConfigForm, MissingValuesForm, SamplingConfigForm, WeightsThresholdsForm, used_group_names,
+    BaseConfigForm, MissingValuesForm, SamplingConfigForm, ThresholdSlidersForm, WeightsThresholdsForm,
+    used_group_names,
 )
 from .kpi_calc import _build_sections, format_number
 from .mcda import mcda
@@ -36,6 +37,9 @@ from .models import (
 )
 from .plot import fig_to_bytes
 from .tasks import is_stalled, start_calculation
+from .thresholds import (
+    BINARY, QUALITATIVE, criterion_kind, ensure_thresholds, slider_step, spread, thresholds_of,
+)
 from .ui_forms import (
     DetailsForm, PropertiesForm, PublisherForm, SetupFormSet, StationCreateForm, StationForm,
     defaults_for,
@@ -470,6 +474,23 @@ def _format_value(value) -> str:
     return format_number(value) if isinstance(value, (int, float)) else str(value)
 
 
+def _sliders(session, criterion, kind: str, values) -> dict | None:
+    """The threshold sliders of a matrix row: see matrix_rows."""
+    thresholds = thresholds_of(session, criterion, kind, values)
+    if kind == QUALITATIVE:
+        return {"v": thresholds["v"]}
+    width = spread(values)
+    if kind == BINARY or width <= 0:
+        return None
+    step = slider_step(width)
+    v = thresholds["v"]
+    return {
+        "max": width, "step": step, "veto_max": width + step,
+        "q": min(thresholds["q"], width), "p": min(thresholds["p"], width),
+        "v": None if v is None or v > width else v,
+    }
+
+
 def matrix_rows(session, form: MissingValuesForm | None = None) -> list[dict]:
     """Performance matrix: one row per criterion, cells coloured from red
     (worst) to green (best) within the row, following its direction.
@@ -478,7 +499,12 @@ def matrix_rows(session, form: MissingValuesForm | None = None) -> list[dict]:
     some alternatives lack) are `editable`, with `inputs`: the fields of
     `form` (a MissingValuesForm): {alternative, field}, with field None for
     calculated cells.
-    `missing` rows still lack a value."""
+    `missing` rows still lack a value.
+
+    `kind` (dss.thresholds) and `sliders` give the threshold sliders:
+    {max, step, veto_max, q, p, v}, in the unit of the criterion, with
+    v None for no veto (the slider at veto_max). None for binary criteria
+    and criteria whose values are all equal."""
     alternatives = list(session.alternatives.order_by("pk"))
     catalogue = entries_by_key(session.role, alternatives)
     form = form or MissingValuesForm(session)
@@ -517,8 +543,10 @@ def matrix_rows(session, form: MissingValuesForm | None = None) -> list[dict]:
                 "best": share == 1 and len(numbers) > 1,
             })
         form_row = form_rows.get(criterion.pk)
+        kind = criterion_kind(criterion, catalogue.get(criterion.key, {}), alternatives)
         rows.append({
-            "criterion": criterion, "cells": cells, "binary": binary,
+            "criterion": criterion, "cells": cells, "binary": binary, "kind": kind,
+            "sliders": _sliders(session, criterion, kind, values),
             "missing": any(value is None for value in values),
             "editable": form_row is not None,
             "inputs": [
@@ -550,10 +578,13 @@ class PerformanceMatrixView(UiContextMixin, View):
         return self.render_page(request, session)
 
     def post(self, request, token):
-        """Save the entered values of one row."""
+        """Save the entered values of one row, or (action=thresholds) the
+        thresholds of the sliders, then go to step 4."""
         session = get_user_session(request, token)
         if session.status not in DONE:
             return redirect("dss_ui:calculate", token=session.token)
+        if request.POST.get("action") == "thresholds":
+            return self.save_thresholds(request, session)
         pk = request.POST.get("criterion", "")
         if not pk.isdigit():
             raise Http404("No such criterion.")
@@ -568,6 +599,20 @@ class PerformanceMatrixView(UiContextMixin, View):
             session.save(update_fields=["status"])
         messages.success(request, f"Saved the values of '{criterion.name}'.")
         return redirect(f"{reverse('dss_ui:matrix', kwargs={'token': session.token})}#crit-{criterion.pk}")
+
+    def save_thresholds(self, request, session):
+        form = ThresholdSlidersForm(session, request.POST)
+        if not form.is_valid():
+            for field, errors in form.errors.items():
+                label = form.fields[field].label if field in form.fields else ""
+                messages.error(request, f"{label}: {' '.join(errors)}" if label else " ".join(errors))
+            return self.render_page(request, session)
+        ensure_thresholds(session)  # Binary criteria
+        form.save()
+        if unfilled_cells(session):
+            messages.success(request, "Saved the thresholds.")
+            return redirect("dss_ui:matrix", token=session.token)
+        return redirect("dss_ui:set-mcda", token=session.token, part=1)
 
 
 # -----------------------------------
@@ -625,13 +670,14 @@ def setup_context(session=None) -> dict:
 
 # Threshold columns of part 4.2: (field prefix, heading, description)
 THRESHOLD_COLUMNS = {
-    "indifference": ("Indifference", "Smaller differences are ignored: both alternatives "
-                     "count as equally good on this criterion."),
+    "indifference": ("Indifference", "Smaller differences between two alternatives are ignored: "
+                     "both count as equally good on this criterion."),
     "preference": ("Preference", "From this difference on, the better alternative is fully "
                    "preferred. Between the indifference and preference thresholds, the "
                    "preference grows step by step."),
-    "veto": ("Veto", "An alternative that is worse than another by more than this is "
-             "disqualified (hard veto) or penalised (soft veto), whatever its other scores."),
+    "veto": ("Veto", "An alternative that is worse than another by at least this much is "
+             "excluded (hard veto) or penalised (soft veto), whatever its other scores. "
+             "Empty: no veto on this criterion."),
 }
 
 
@@ -713,8 +759,10 @@ SIMPLEST_SETUP = {"weight_mode": "equal", "scenario": "deterministic",
 
 
 def session_settings(session) -> dict:
-    """The MCDA settings of `session`, as McdaDefaults stores them."""
-    return {f: getattr(session, f) for f in McdaDefaults.SETTINGS_FIELDS}
+    """The MCDA settings of `session`, as McdaDefaults stores them, and its
+    thresholds (which are not copied to the defaults)."""
+    fields = (*McdaDefaults.SETTINGS_FIELDS, "thresholds", "veto_thresholds")
+    return {f: getattr(session, f) for f in fields}
 
 
 class McdaSettings(UiContextMixin, View):
@@ -735,8 +783,7 @@ class McdaSettings(UiContextMixin, View):
     # The settings each part saves (and copies to the user's McdaDefaults)
     PART_FIELDS = {
         1: ("scenario", "method", "weight_mode", "veto_type"),
-        2: ("group_weights", "local_weights", "criterion_weights",
-            "thresholds", "veto_thresholds", "penalty_factor"),
+        2: ("group_weights", "local_weights", "criterion_weights", "penalty_factor"),
         3: ("n_samples", "group_ranks", "local_ranks", "crit_ranks"),
     }
 
@@ -774,7 +821,10 @@ class McdaSettings(UiContextMixin, View):
             })
         form = form_class(session)
         if previous and defaults:
-            form.initial_from(defaults.values)
+            # Thresholds are the session's own (differences in the units of its values)
+            form.initial_from(saved)
+            form.initial_from({k: v for k, v in defaults.values.items()
+                               if k not in ("thresholds", "veto_thresholds")})
         elif not previous:
             form.initial_from(saved)
             if defaults and part == 3 and not session.n_samples:
@@ -803,6 +853,7 @@ class McdaSettings(UiContextMixin, View):
         if unfilled_cells(session):
             messages.error(request, "First fill in the empty rows of the performance matrix.")
             return session, redirect("dss_ui:matrix", token=session.token)
+        ensure_thresholds(session)  # When step 3 was not submitted
         return session, None
 
     def get(self, request, token, part: int):

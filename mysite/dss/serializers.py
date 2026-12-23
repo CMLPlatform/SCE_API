@@ -57,12 +57,9 @@ def _validate_uncertain(v, positive: bool=False) -> UncertainValue:
     return result
 
 
-def validate_percentage(v) -> UncertainValue:
-    """A percentage (0-1000), or a [lo, hi] pair of percentages. Used for thresholds."""
-    result = _validate_uncertain(v, positive=True)
-    if result.max > 1000:
-        raise ValueError(f"Percentages must be at most 1000: {result}.")
-    return result
+def validate_threshold(v) -> UncertainValue:
+    """A threshold (>= 0, in the unit of the criterion), or a [q, p] pair."""
+    return _validate_uncertain(v, positive=True)
 
 @extend_schema_field({
     "oneOf": [
@@ -311,11 +308,10 @@ class McdaRequestSerializer(serializers.Serializer):
     crit_weights = serializers.DictField(required=False)   # {"criterion": weight|(min, max)}
 
     # Promethee parameters: {"criterion": (q, p)} or {"criterion": q}, where q=indifference, p=preference.
-    # Thresholds are percentages (0-100) of the better value in each pairwise comparison
-    # (for criteria with a target value: of the target).
+    # Thresholds are absolute differences, in the unit of the criterion.
     thresholds = serializers.DictField(required=False)
     veto_type = serializers.ChoiceField(choices=McdaSession.VetoType.choices, default="no")
-    veto_thresholds = serializers.DictField(required=False)  # {"criterion": percentage}, like thresholds
+    veto_thresholds = serializers.DictField(required=False)  # {"criterion": difference}, like thresholds
     penalty_factor = serializers.FloatField(min_value=0, default=0.5)  # used if veto_type=="soft"
 
     n_samples = serializers.IntegerField(min_value=1, required=False)
@@ -398,7 +394,7 @@ class McdaRequestSerializer(serializers.Serializer):
     def validate_thresholds(self, value):
         for crit, v in value.items():
             try:
-                value[crit] = validate_percentage(v)
+                value[crit] = validate_threshold(v)
             except (ValueError, TypeError) as e:
                 raise ValidationError(f"['{crit}']: {e}")
         return value
@@ -407,8 +403,8 @@ class McdaRequestSerializer(serializers.Serializer):
         for crit, v in value.items():
             try:
                 fv = float(v)
-                if fv < 0 or fv > 1000:
-                    raise ValueError("Veto threshold must be in range 0-1000%.")
+                if fv < 0:
+                    raise ValueError("Veto threshold must be positive.")
                 value[crit] = fv
             except (ValueError, TypeError) as e:
                 raise ValidationError(f"['{crit}']: {e}")

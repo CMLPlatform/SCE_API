@@ -264,3 +264,26 @@ body.auth { background: var(--sce-head); }
 .slider-choice .form-range { margin-bottom: 0.25rem; }
 .slider-choice-labels button { border: 0; background: none; padding: 0; color: var(--sce-muted); font-size: 0.875rem; }
 .slider-choice-labels button[aria-pressed="true"] { color: var(--sce-primary); font-weight: 500; }
+
+/* Decision support: threshold sliders of the performance matrix (dss threshold_sliders.js) */
+.threshold-cell { min-width: 220px; cursor: auto; }
+.threshold-sliders .ts-label { display: flex; justify-content: space-between; gap: 0.5rem; color: var(--sce-muted); }
+.threshold-sliders output { color: var(--bs-body-color); font-weight: 500; }
+.ts-dual { position: relative; height: 1.25rem; margin-bottom: 0.25rem; }
+.ts-track { position: absolute; left: 0; right: 0; top: 50%; height: 4px; margin-top: -2px; border-radius: 2px; background: var(--bs-border-color); }
+.ts-fill { position: absolute; top: 0; bottom: 0; background: var(--sce-primary); border-radius: 2px; }
+.ts-dual input[type=range], .ts-veto { -webkit-appearance: none; appearance: none; width: 100%; height: 1.25rem; margin: 0; background: transparent; }
+.ts-dual input[type=range] { position: absolute; inset: 0; pointer-events: none; }
+.ts-veto { display: block; background: linear-gradient(var(--bs-border-color), var(--bs-border-color)) center / 100% 4px no-repeat; }
+.ts-dual input[type=range]::-webkit-slider-thumb, .ts-veto::-webkit-slider-thumb {
+  -webkit-appearance: none; pointer-events: auto; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--sce-primary); border: 2px solid #fff; box-shadow: 0 0 0 1px var(--sce-primary); cursor: pointer; }
+.ts-dual input[type=range]::-moz-range-thumb, .ts-veto::-moz-range-thumb {
+  pointer-events: auto; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--sce-primary); border: 2px solid #fff; box-shadow: 0 0 0 1px var(--sce-primary); cursor: pointer; }
+.ts-veto::-webkit-slider-thumb { background: #E03131; box-shadow: 0 0 0 1px #E03131; }
+.ts-veto::-moz-range-thumb { background: #E03131; box-shadow: 0 0 0 1px #E03131; }
+.ts-dual input[type=range]:focus-visible::-webkit-slider-thumb, .ts-veto:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--bs-body-color); outline-offset: 2px; }
+.ts-dual input[type=range]:focus-visible::-moz-range-thumb, .ts-veto:focus-visible::-moz-range-thumb { outline: 2px solid var(--bs-body-color); outline-offset: 2px; }
+
+

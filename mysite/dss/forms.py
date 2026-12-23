@@ -2,6 +2,7 @@ from django import forms
 from django.forms import inlineformset_factory
 from .catalogue import PRODUCTIVITY_PREFIX, entries_by_key, is_yes_no, missing_cells
 from .kpi_calc import qual_to_val
+from .thresholds import BINARY, QUALITATIVE, QUALITATIVE_VALUES, criterion_kinds
 from .models import McdaSession, DecisionMatrix
 
 
@@ -58,16 +59,104 @@ class PositiveFloatField(forms.FloatField):
         return value
 
 
-def _check_percentage(value: float) -> float:
-    if not 0 <= value <= 1000:
-        raise forms.ValidationError("Percentages must be between 0 and 1000.")
-    return value
+class ThresholdField(forms.FloatField):
+    """A threshold: a difference >= 0, in the unit of the criterion.
+    Empty gives None."""
+    def __init__(self, **kwargs):
+        kwargs.setdefault("min_value", 0)
+        kwargs.setdefault("required", False)
+        super().__init__(**kwargs)
 
 
-class PercentField(PositiveFloatField):
-    """A single percentage, 0-1000. Empty means 0."""
-    def clean(self, value):
-        return _check_percentage(super().clean(value))
+def qualitative_veto_field(**kwargs) -> forms.TypedChoiceField:
+    """The veto of a qualitative criterion: one or two levels worse, or none."""
+    return forms.TypedChoiceField(
+        choices=[("", "No veto"), ("0.5", "0.5: one level worse"), ("1.0", "1: low against high")],
+        coerce=float, empty_value=None, required=False, **kwargs,
+    )
+
+
+def check_threshold_order(form, names: list[tuple[str, str]]) -> None:
+    """Add errors where thresholds decrease: names are (label, field name)
+    in increasing order, e.g. indifference <= preference <= veto."""
+    lower = None  # (label, value) of the largest threshold so far
+    for label, name in names:
+        value = form.cleaned_data.get(name)
+        if value is None or name not in form.fields:
+            continue
+        if lower is not None and value < lower[1]:
+            form.add_error(name, f"Must be at least the {lower[0]} threshold ({lower[1]:g}).")
+        else:
+            lower = (label, value)
+
+
+def save_thresholds(session, values: dict) -> None:
+    """Save {criterion name: {q, p, v}} (only the keys given are changed)
+    as session.thresholds ([q, p]) and session.veto_thresholds (v; None:
+    no veto)."""
+    thresholds = dict(session.thresholds or {})
+    vetoes = dict(session.veto_thresholds or {})
+    for name, given in values.items():
+        old = thresholds.get(name)
+        old_q, old_p = (old[0], old[-1]) if isinstance(old, (list, tuple)) else (old or 0.0, old or 0.0)
+        q = given.get("q", old_q)
+        q = 0.0 if q is None else q
+        p = given.get("p", old_p)
+        p = q if p is None else max(p, q)
+        thresholds[name] = [q, p]
+        if "v" in given:
+            if given["v"] is None:
+                vetoes.pop(name, None)
+            else:
+                vetoes[name] = given["v"]
+    session.thresholds, session.veto_thresholds = thresholds, vetoes
+
+
+class ThresholdSlidersForm(forms.Form):
+    """Step 3: the thresholds of each criterion, set with sliders in the
+    performance matrix. Fields per criterion pk: indifference_<pk> and
+    preference_<pk> (quantitative), veto_<pk> (quantitative: empty = no
+    veto; qualitative: 0.5 or 1). Binary criteria have none."""
+
+    def __init__(self, session: McdaSession, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.session = session
+        kinds = criterion_kinds(session)
+        self.criteria = []
+        for criterion in session.criteria:
+            kind = kinds[criterion.name]
+            if kind == BINARY:
+                continue
+            self.criteria.append((criterion, kind))
+            pk = criterion.pk
+            if kind == QUALITATIVE:
+                self.fields[f"veto_{pk}"] = qualitative_veto_field(label=criterion.name)
+            else:
+                self.fields[f"indifference_{pk}"] = ThresholdField(label=f"{criterion.name}: indifference")
+                self.fields[f"preference_{pk}"] = ThresholdField(label=f"{criterion.name}: preference")
+                self.fields[f"veto_{pk}"] = ThresholdField(label=f"{criterion.name}: veto")
+
+    def clean(self):
+        cleaned = super().clean()
+        for criterion, _ in self.criteria:
+            check_threshold_order(self, [
+                (kind, f"{kind}_{criterion.pk}") for kind in ("indifference", "preference", "veto")
+            ])
+        return cleaned
+
+    def save(self) -> None:
+        values = {}
+        for criterion, kind in self.criteria:
+            d, pk = self.cleaned_data, criterion.pk
+            if kind == QUALITATIVE:
+                values[criterion.name] = {"q": 0.0, "p": 0.0, "v": d.get(f"veto_{pk}")}
+            else:
+                values[criterion.name] = {
+                    "q": d.get(f"indifference_{pk}"), "p": d.get(f"preference_{pk}"),
+                    "v": d.get(f"veto_{pk}"),
+                }
+        save_thresholds(self.session, values)
+        self.session.save(update_fields=["thresholds", "veto_thresholds"])
 
 
 class OrderingEntryField(forms.Field):
@@ -98,7 +187,6 @@ def used_group_names(session: McdaSession) -> list[str]:
     )
 
 
-QUALITATIVE_VALUES = ("low", "medium", "high")
 
 
 class ValueField(forms.Field):
@@ -247,8 +335,11 @@ class WeightsThresholdsForm(forms.Form):
     All fields are optional at the Django level; required-ness is
     enforced in clean() based on the session context.
 
-    Thresholds are percentages, per criterion: indifference (PROMETHEE-like
-    and PROMETHEE), preference (PROMETHEE) and veto (with a veto).
+    Thresholds are absolute differences in the unit of each criterion:
+    indifference (PROMETHEE-like and PROMETHEE), preference (PROMETHEE) and
+    veto (with a veto). Binary criteria have none; qualitative criteria only
+    a veto (0.5 or 1). Thresholds that are not shown keep their saved value
+    (from the sliders of step 3).
 
     Saved to: session.group_weights, .local_weights, .criterion_weights,
               .thresholds, .veto_thresholds, .penalty_factor
@@ -282,13 +373,19 @@ class WeightsThresholdsForm(forms.Form):
                         label=f"Criterion weight — {criterion}", required=False
                     )
 
-        # -- thresholds, as % -----------------------------------------
+        # -- thresholds, in the unit of the criterion -----------------
         self.threshold_kinds = [kind for kind, applies in self.THRESHOLDS if applies(session)]
+        self.criterion_kinds = criterion_kinds(session) if self.threshold_kinds else {}
         for kind in self.threshold_kinds:
             for criterion in self.criteria:
-                self.fields[f"{kind}_{criterion}"] = PercentField(
-                    label=f"{kind.capitalize()} threshold — {criterion} (%)", required=False
-                )
+                ckind = self.criterion_kinds[criterion]
+                label = f"{kind.capitalize()} threshold — {criterion}"
+                if ckind == BINARY or (ckind == QUALITATIVE and kind != "veto"):
+                    continue
+                if ckind == QUALITATIVE:
+                    self.fields[f"{kind}_{criterion}"] = qualitative_veto_field(label=label)
+                else:
+                    self.fields[f"{kind}_{criterion}"] = ThresholdField(label=label)
 
         # -- penalty_factor: veto_type == "soft" ----------------------
         if session.veto_type == "soft":
@@ -330,7 +427,10 @@ class WeightsThresholdsForm(forms.Form):
                 initial[f"indifference_{criterion}"], initial[f"preference_{criterion}"] = threshold
             elif threshold is not None:
                 initial[f"indifference_{criterion}"] = threshold
-            initial[f"veto_{criterion}"] = vetoes.get(criterion)
+            veto = vetoes.get(criterion)
+            if veto is not None and self.criterion_kinds.get(criterion) == QUALITATIVE:
+                veto = str(float(veto))  # a choice
+            initial[f"veto_{criterion}"] = veto
         initial["penalty_factor"] = values.get("penalty_factor")
         self.initial.update({
             name: value for name, value in initial.items()
@@ -357,25 +457,10 @@ class WeightsThresholdsForm(forms.Form):
                             "Required for hierarchical weighting."
                         )
 
-        if "veto" in self.threshold_kinds:
-            for name in self.criteria:
-                if cleaned.get(f"veto_{name}") is None:
-                    self.add_error(f"veto_{name}", "Required when veto is active.")
-
         # Thresholds must increase: indifference <= preference <= veto
+        # (an empty veto: no veto on that criterion)
         for name in self.criteria:
-            lower = None  # (kind, value) of the largest threshold so far
-            for kind in self.threshold_kinds:
-                value = cleaned.get(f"{kind}_{name}")
-                if value is None:
-                    continue
-                if lower is not None and value < lower[1]:
-                    self.add_error(
-                        f"{kind}_{name}",
-                        f"Must be at least the {lower[0]} threshold ({lower[1]:g}%)."
-                    )
-                else:
-                    lower = (kind, value)
+            check_threshold_order(self, [(kind, f"{kind}_{name}") for kind in self.threshold_kinds])
 
         if session.veto_type == "soft" and cleaned.get("penalty_factor") is None:
             self.add_error("penalty_factor", "Required for soft veto.")
@@ -414,19 +499,15 @@ class WeightsThresholdsForm(forms.Form):
                 crit_weights = {c: d[f"local_weight_{c}"] for c in criteria}
                 session.criterion_weights = maybe_normalize(crit_weights, session)
 
-        # Percentages: (indifference, preference) for PROMETHEE, indifference
-        # for PROMETHEE-like, 0 for simple (not used)
-        if session.method == "promethee":
-            session.thresholds = {
-                c: (d[f"indifference_{c}"], d[f"preference_{c}"]) for c in criteria
-            }
-        elif session.method == "promethee_like":
-            session.thresholds = {c: d[f"indifference_{c}"] for c in criteria}
-        else:
-            session.thresholds = {c: 0.0 for c in criteria}
-
-        if "veto" in self.threshold_kinds:
-            session.veto_thresholds = {c: d[f"veto_{c}"] for c in criteria}
+        # Thresholds as [q, p]; those not shown keep their saved value
+        keys = {"indifference": "q", "preference": "p", "veto": "v"}
+        values = {}
+        for c in criteria:
+            given = {keys[kind]: d.get(f"{kind}_{c}") for kind in self.threshold_kinds
+                     if f"{kind}_{c}" in self.fields}
+            if given:
+                values[c] = given
+        save_thresholds(session, values)
 
         if session.veto_type == "soft":
             session.penalty_factor = d["penalty_factor"]

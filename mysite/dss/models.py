@@ -271,9 +271,9 @@ class McdaSession(models.Model):
     group_weights    = models.JSONField(null=True)  # {"group_name": float | [lo, hi]}
     local_weights    = models.JSONField(null=True)  # {"group": {"criterion": float | [lo, hi]}}
     criterion_weights= models.JSONField(null=True)  # {"criterion": float | [lo, hi]}
-    # Thresholds in % of the better value per pairwise comparison (see mcda.preference_difference)
-    thresholds       = models.JSONField(null=True)  # {"criterion": % | [indifference %, preference %]}
-    veto_thresholds  = models.JSONField(null=True)  # {"criterion": %}
+    # Thresholds: absolute differences in the unit of the criterion (see dss.thresholds)
+    thresholds       = models.JSONField(null=True)  # {"criterion": [indifference, preference]}
+    veto_thresholds  = models.JSONField(null=True)  # {"criterion": veto}; no key: no veto
     penalty_factor   = models.FloatField(default=0.5)
 
     # Form 3 - conditional
@@ -533,11 +533,11 @@ class McdaDefaults(models.Model):
     values = models.JSONField(default=dict, blank=True)  # {McdaSession field: value}
     updated_at = models.DateTimeField(auto_now=True)
 
-    # McdaSession fields that are copied
+    # McdaSession fields that are copied. Not the thresholds: they are
+    # differences in the units of the values, which differ per session.
     SETTINGS_FIELDS = (
         "scenario", "method", "weight_mode", "veto_type",
-        "group_weights", "local_weights", "criterion_weights",
-        "thresholds", "veto_thresholds", "penalty_factor",
+        "group_weights", "local_weights", "criterion_weights", "penalty_factor",
         "n_samples", "group_ranks", "local_ranks", "crit_ranks",
     )
 

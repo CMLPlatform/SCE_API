@@ -2,7 +2,9 @@
 from django import forms
 from django.test import TestCase
 
-from ..forms import MissingValuesForm, PercentField, SamplingConfigForm, WeightsThresholdsForm
+from ..forms import (
+    MissingValuesForm, SamplingConfigForm, ThresholdField, ThresholdSlidersForm, WeightsThresholdsForm,
+)
 from ..models import Criterion, CritGroup, DecisionMatrix, McdaSession, WeldingSetup
 from .helpers import create_experiment, create_station, make_user
 
@@ -58,56 +60,98 @@ class MissingValueFieldTests(TestCase):
         self.assertIsInstance(next(iter(form.fields.values())), QualitativeValueField)
 
 
-class PercentFieldTests(TestCase):
-    def test_single_percentage(self):
-        field = PercentField(required=False)
+class ThresholdFieldTests(TestCase):
+    def test_absolute_threshold(self):
+        field = ThresholdField()
         self.assertEqual(field.clean("5"), 5)
-        self.assertEqual(field.clean("1000"), 1000)   # Up to 10x the best option
-        self.assertEqual(field.clean(""), 0)
-        for bad in ("1001", "-1"):
-            with self.assertRaises(forms.ValidationError, msg=bad):
-                field.clean(bad)
+        self.assertEqual(field.clean("5000"), 5000)   # No upper limit
+        self.assertIsNone(field.clean(""))
+        with self.assertRaises(forms.ValidationError):
+            field.clean("-1")
+
+
+def threshold_session(method="promethee", veto_type="hard", **kwargs):
+    """A PD session with quantitative criteria a and b (min) and, with
+    `kinds`, a binary and a qualitative criterion too."""
+    session = McdaSession.objects.create(
+        role="pd", scenario="random", method=method, weight_mode="flat", veto_type=veto_type, **kwargs)
+    group = CritGroup.objects.create(session=session, name="Economic")
+    for name in ("a", "b"):
+        Criterion.objects.create(session=session, name=name, group=group, direction="min")
+    return session, group
 
     def test_promethee_form_saves_pairs(self):
-        session = McdaSession.objects.create(
-            scenario="random", method="promethee", weight_mode="flat", veto_type="hard")
-        group = CritGroup.objects.create(session=session, name="Economic")
-        for name in ("a", "b"):
-            Criterion.objects.create(session=session, name=name, group=group, direction="min")
+        session, _ = threshold_session()
         form = WeightsThresholdsForm(session, {
-            "indifference_a": "3", "preference_a": "15", "veto_a": "40", "veto_b": "100",
+            "indifference_a": "3", "preference_a": "15", "veto_a": "40", "veto_b": "",
         })
         self.assertTrue(form.is_valid(), form.errors)
         form.save(session)
-        self.assertEqual(session.thresholds, {"a": (3, 15), "b": (0, 0)})
-        self.assertEqual(session.veto_thresholds, {"a": 40, "b": 100})
+        self.assertEqual(session.thresholds, {"a": [3, 15], "b": [0, 0]})
+        self.assertEqual(session.veto_thresholds, {"a": 40})  # Empty: no veto on b
 
     def test_thresholds_must_increase(self):
-        session = McdaSession.objects.create(
-            scenario="random", method="promethee", weight_mode="flat", veto_type="hard")
-        group = CritGroup.objects.create(session=session, name="Economic")
-        for name in ("a", "b"):
-            Criterion.objects.create(session=session, name=name, group=group, direction="min")
+        session, _ = threshold_session()
         form = WeightsThresholdsForm(session, {
-            "indifference_a": "20", "preference_a": "5", "veto_a": "1001",
+            "indifference_a": "20", "preference_a": "5", "veto_a": "-1",
             "indifference_b": "5", "preference_b": "20", "veto_b": "10",
         })
         self.assertFalse(form.is_valid())
         self.assertIn("preference_a", form.errors)   # below indifference
-        self.assertIn("veto_a", form.errors)         # above 1000%
+        self.assertIn("veto_a", form.errors)         # negative
         self.assertIn("veto_b", form.errors)         # below preference
         self.assertNotIn("indifference_a", form.errors)
 
     def test_fields_follow_the_setup(self):
-        session = McdaSession.objects.create(
-            scenario="random", method="promethee_like", weight_mode="flat", veto_type="no")
-        group = CritGroup.objects.create(session=session, name="Economic")
-        Criterion.objects.create(session=session, name="a", group=group, direction="min")
+        session, _ = threshold_session(method="promethee_like", veto_type="no",
+                                       thresholds={"a": [1, 9]})
+        session.criteria.get(name="b").delete()
         self.assertEqual(list(WeightsThresholdsForm(session).fields), ["indifference_a"])
         form = WeightsThresholdsForm(session, {"indifference_a": "7"})
         self.assertTrue(form.is_valid(), form.errors)
         form.save(session)
-        self.assertEqual(session.thresholds, {"a": 7})
+        self.assertEqual(session.thresholds, {"a": [7, 9]})  # The preference is kept
+
+    def test_binary_and_qualitative_criteria(self):
+        session, group = threshold_session()
+        Criterion.objects.create(session=session, name="present", group=group, direction="max",
+                                 key="dpp:ProductModel.brand", source="dpp")
+        Criterion.objects.create(session=session, name="speed", group=group, direction="max",
+                                 key="productivity:speed", source="kpi")
+        fields = list(WeightsThresholdsForm(session).fields)
+        self.assertFalse([f for f in fields if f.endswith("_present")])  # Binary: none
+        self.assertEqual([f for f in fields if f.endswith("_speed")], ["veto_speed"])
+        form = WeightsThresholdsForm(session, {"veto_speed": "0.5"})
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save(session)
+        self.assertEqual(session.veto_thresholds["speed"], 0.5)
+        self.assertFalse(WeightsThresholdsForm(session, {"veto_speed": "0.7"}).is_valid())
+
+
+class ThresholdSlidersFormTests(TestCase):
+    def test_saves_the_sliders(self):
+        session, group = threshold_session()
+        speed = Criterion.objects.create(session=session, name="speed", group=group, direction="max",
+                                         key="productivity:speed", source="kpi")
+        a, b = session.criteria.get(name="a"), session.criteria.get(name="b")
+        form = ThresholdSlidersForm(session, {
+            f"indifference_{a.pk}": "1", f"preference_{a.pk}": "4", f"veto_{a.pk}": "8",
+            f"indifference_{b.pk}": "0", f"preference_{b.pk}": "2", f"veto_{b.pk}": "",
+            f"veto_{speed.pk}": "1.0",
+        })
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        session.refresh_from_db()
+        self.assertEqual(session.thresholds, {"a": [1, 4], "b": [0, 2], "speed": [0, 0]})
+        self.assertEqual(session.veto_thresholds, {"a": 8, "speed": 1.0})
+
+    def test_order(self):
+        session, _ = threshold_session()
+        a = session.criteria.get(name="a")
+        form = ThresholdSlidersForm(session, {
+            f"indifference_{a.pk}": "5", f"preference_{a.pk}": "4", f"veto_{a.pk}": "8"})
+        self.assertFalse(form.is_valid())
+        self.assertIn(f"preference_{a.pk}", form.errors)
 
     def test_initial_values_take_the_shape_of_the_fields(self):
         session = McdaSession.objects.create(

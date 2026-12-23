@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load dss_tags static %}
+{% load dss_tags static l10n %}
 {% block title %}Step 4.2: Weights and thresholds{% endblock %}
 
 
@@ -70,7 +70,7 @@
 
     {# Thresholds: indifference, preference and veto, as far as they apply #}
     {% if threshold_columns %}
-    {% include "partials/section_header.html" with title="Thresholds" hint="Each threshold is a % of the better value in each comparison of two alternatives (for KPIs with a target value: a % of the target)." %}
+    {% include "partials/section_header.html" with title="Thresholds" hint="Thresholds are differences in the unit of the criterion. You can also set them with the sliders of the performance matrix (step 3)." %}
     <dl class="small mb-3">
       {% for kind, heading, description in threshold_columns %}
       <dt>{{ heading }} threshold</dt>
@@ -88,24 +88,36 @@
           </thead>
           <tbody>
             {% for criterion in criteria %}
+            {% with unit=units|get_item:criterion %}
             <tr>
-              <th scope="row" class="fw-normal">{{ criterion }}{% with unit=units|get_item:criterion %}{% if unit %} <span class="text-secondary small">({{ unit }})</span>{% endif %}{% endwith %}</th>
+              <th scope="row" class="fw-normal">{{ criterion }}{% if unit %} <span class="text-secondary small">({{ unit }})</span>{% endif %}</th>
               {% for kind, heading, description in threshold_columns %}
               {% with fname=kind|add:"_"|add:criterion %}
               {% with field=form|get_field:fname %}
               <td>
+                {% if not field %}
+                <span class="text-secondary small" title="Not used for this criterion">—</span>
+                {% elif field.field.choices %}
+                <select id="{{ field.id_for_label }}" name="{{ field.html_name }}" aria-label="{{ heading }} threshold, {{ criterion }}"
+                        class="form-select form-select-sm{% if field.errors %} is-invalid{% endif %}" style="min-width: 110px">
+                  {% for value, label in field.field.choices %}<option value="{{ value }}"{% if field.value|stringformat:"s" == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+                {% if field.errors %}<div class="invalid-feedback">{{ field.errors|join:", " }}</div>{% endif %}
+                {% else %}
                 <div class="input-group input-group-sm{% if field.errors %} has-validation{% endif %}" style="min-width: 110px">
-                  <input type="number" id="{{ field.id_for_label }}" name="{{ field.html_name }}" value="{{ field.value|default_if_none:'' }}" min="0" max="1000" step="any"
-                         aria-label="{{ heading }} threshold, {{ criterion }}"
+                  <input type="number" id="{{ field.id_for_label }}" name="{{ field.html_name }}" value="{{ field.value|default_if_none:''|unlocalize }}" min="0" step="any"
+                         aria-label="{{ heading }} threshold, {{ criterion }}"{% if kind == "veto" %} placeholder="no veto"{% endif %}
                          class="form-control{% if field.errors %} is-invalid{% endif %}">
-                  <span class="input-group-text">%</span>
+                  {% if unit %}<span class="input-group-text">{{ unit }}</span>{% endif %}
                   {% if field.errors %}<div class="invalid-feedback">{{ field.errors|join:", " }}</div>{% endif %}
                 </div>
+                {% endif %}
               </td>
               {% endwith %}
               {% endwith %}
               {% endfor %}
             </tr>
+            {% endwith %}
             {% endfor %}
           </tbody>
         </table>

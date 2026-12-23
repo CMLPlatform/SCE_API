@@ -44,9 +44,9 @@ class McdaConfig:
     groups: Optional[dict[str, list[str]]] = None
     _weights: Optional[dict[str, float]] = None
 
-    # PROMETHEE parameters. Thresholds are percentages (0-100) of the
-    # better value in each pairwise comparison: see preference_difference().
-    thresholds: Optional[RangeDict] = None  # q, or (q, p) for promethee
+    # PROMETHEE parameters. Thresholds are absolute differences, in the unit
+    # of the criterion: see preference_difference().
+    thresholds: Optional[RangeDict] = None  # (q, p); PROMETHEE-like uses q
     veto_type: str = "no"
     _use_veto: bool = False
     veto_thresholds: Optional[Bounds] = None
@@ -97,45 +97,30 @@ def nan_diagonal(matrix: pd.DataFrame) -> pd.DataFrame:
 def preference_difference(x_a: float, x_b: float, direction: str) -> float:
     """
     Compute the performance difference between alternatives a and b,
-    as a percentage of the better value of the two, so it can be compared
-    directly with the (percentage) thresholds.
+    in the unit of the criterion, to compare with the thresholds.
     The returned value is positive when alternative a is preferred to
     alternative b on the considered criterion.
 
     For benefit criteria:
         higher values are better, so difference = x_a - x_b
-        relative to |max(x_a, x_b)|
 
     For cost criteria:
         lower values are better, so difference = x_b - x_a
-        relative to |min(x_a, x_b)|
 
     For target criteria:
         closer to target is better, so difference = |x_b - t| - |x_a - t|
-        relative to |t|
-
-    If the reference is 0, max(|x_a|, |x_b|) is used instead.
     """
     x_a = float(x_a)
     x_b = float(x_b)
     try:
         target = float(direction)
-        difference = abs(x_b - target) - abs(x_a - target)
-        reference = abs(target)
+        return abs(x_b - target) - abs(x_a - target)
     except ValueError:
         if direction == "max":
-            difference = x_a - x_b
-            reference = abs(max(x_a, x_b))
+            return x_a - x_b
         elif direction == "min":
-            difference = x_b - x_a
-            reference = abs(min(x_a, x_b))
-        else:
-            raise ValueError(f"Unknown direction: {direction}")
-    if reference == 0:
-        reference = max(abs(x_a), abs(x_b))
-        if reference == 0:
-            return 0.0
-    return 100 * difference / reference
+            return x_b - x_a
+        raise ValueError(f"Unknown direction: {direction}")
 
 
 def promethee_like_preference(d: float, q: float = 0.0) -> float:
@@ -143,7 +128,7 @@ def promethee_like_preference(d: float, q: float = 0.0) -> float:
     PROMETHEE-like binary preference function.
 
     If the advantage d of a over b is greater than the indifference
-    threshold q (both in %, see preference_difference), then preference
+    threshold q (see preference_difference), then preference
     is complete:
         P(a,b) = 1
     Otherwise:
@@ -159,7 +144,7 @@ def promethee_linear_preference(d: float, q: float, p: float) -> float:
     """
     PROMETHEE linear preference function.
 
-    Parameters (all in %):
+    Parameters (in the unit of the criterion):
         d : advantage of a over b
         q : indifference threshold
         p : preference threshold
@@ -189,15 +174,17 @@ def promethee_linear_preference(d: float, q: float, p: float) -> float:
 def veto_is_triggered(a, b, df, directions_dict, veto_thresholds_dict):
     """
     Check whether alternative a is much worse than alternative b
-    on at least one criterion with a veto threshold.
-    Veto thresholds are percentages, like the result of preference_difference.
+    by at least its veto threshold, on at least one criterion that has one.
+    Veto thresholds are absolute differences, like preference_difference.
     """
     for crit, threshold in veto_thresholds_dict.items():
+        if crit not in df.columns:  # e.g. a criterion that is no longer used
+            continue
         # disadvantage is the inverse of preference
         disadvantage = -preference_difference(
             df.loc[a, crit], df.loc[b, crit], directions_dict[crit]
         )
-        if disadvantage > threshold:
+        if threshold is not None and disadvantage > 0 and disadvantage >= threshold:
             return True
     return False
 
@@ -734,9 +721,9 @@ def promethee_nfs(config: McdaConfig, decision_matrix: pd.DataFrame=None):
         w_j       = criterion weight
         P_j(a,b)  = unicriterion preference of a over b
 
-    d_j(a,b) is the advantage of a over b, as a percentage of the better
-    of the two values (see preference_difference). The thresholds q_j and
-    p_j and the veto thresholds are percentages too.
+    d_j(a,b) is the advantage of a over b, in the unit of criterion j
+    (see preference_difference), like the thresholds q_j, p_j and the
+    veto thresholds.
 
     Two preference models are supported:
 
@@ -790,10 +777,10 @@ def promethee_nfs(config: McdaConfig, decision_matrix: pd.DataFrame=None):
                 if method == "simple":
                     pref = int(d > 0)
                 elif method == "promethee_like":
-                    q = config.thresholds[c].mean
+                    q = config.thresholds[c].min
                     pref = promethee_like_preference(d, q)
                 elif method == "promethee":
-                    q, p = tuple(config.thresholds[c])
+                    q, p = config.thresholds[c].min, config.thresholds[c].max
                     pref = promethee_linear_preference(d, q, p)
                 else:
                     raise ValueError("method must be either 'promethee_like' or 'promethee'.")
@@ -850,10 +837,10 @@ def deterministic_promethee(config: McdaConfig):
                 if config.method == "simple":
                     pref = int(d > 0)
                 elif config.method == "promethee_like":
-                    q = config.thresholds[c].mean
+                    q = config.thresholds[c].min
                     pref = promethee_like_preference(d, q)
                 elif config.method == "promethee":
-                    q, p = tuple(config.thresholds[c])
+                    q, p = config.thresholds[c].min, config.thresholds[c].max
                     pref = promethee_linear_preference(d, q, p)
                 else:
                     raise ValueError(

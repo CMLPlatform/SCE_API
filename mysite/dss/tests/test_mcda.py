@@ -112,42 +112,53 @@ class TestMcdaUncertainValues(TestCase):
         self.assertEqual(config.thresholds["criterion"], UncertainValue(0.0, 1.0))
 
 
-class PercentageThresholdTests(TestCase):
-    """Differences, and so thresholds, are percentages of the better value of each pair."""
+class AbsoluteThresholdTests(TestCase):
+    """Differences, and so thresholds, are absolute, in the unit of the criterion."""
 
-    def test_max_criterion_is_relative_to_the_higher_value(self):
+    def test_max_and_min_criteria(self):
         self.assertAlmostEqual(preference_difference(100, 90, "max"), 10)
         self.assertAlmostEqual(preference_difference(90, 100, "max"), -10)
+        self.assertAlmostEqual(preference_difference(10, 12, "min"), 2)
+        self.assertAlmostEqual(preference_difference(12, 10, "min"), -2)
 
-    def test_min_criterion_is_relative_to_the_lower_value(self):
-        self.assertAlmostEqual(preference_difference(10, 12, "min"), 20)
-        self.assertAlmostEqual(preference_difference(12, 10, "min"), -20)
+    def test_target_criterion_is_the_distance_to_the_target(self):
+        # 48 is 2 from target 50, 45 is 5 from it
+        self.assertAlmostEqual(preference_difference(48, 45, 50), 3)
+        self.assertAlmostEqual(preference_difference(45, 48, "50"), -3)
 
-    def test_target_criterion_is_relative_to_the_target(self):
-        # 48 is 2 from target 50, 45 is 5 from it: 3 / 50 = 6 %
-        self.assertAlmostEqual(preference_difference(48, 45, 50), 6)
-        self.assertAlmostEqual(preference_difference(45, 48, "50"), -6)
-
-    def test_zero_reference_falls_back_to_largest_of_pair(self):
-        self.assertAlmostEqual(preference_difference(0, 5, "min"), 100)
-        self.assertAlmostEqual(preference_difference(2, 4, 0), 50)  # target 0
-        self.assertEqual(preference_difference(0, 0, "min"), 0)
-
-    def test_indifference_threshold_in_percent(self):
-        small = preference_difference(100, 95, "max")   # 5 %
-        large = preference_difference(100, 80, "max")   # 20 %
+    def test_indifference_and_preference_thresholds(self):
+        small = preference_difference(100, 95, "max")   # 5
+        large = preference_difference(100, 80, "max")   # 20
         self.assertEqual(promethee_like_preference(small, q=10), 0)
         self.assertEqual(promethee_like_preference(large, q=10), 1)
         self.assertAlmostEqual(promethee_linear_preference(large, q=10, p=30), 0.5)
-        self.assertEqual(promethee_linear_preference(small, q=0, p=0), 1.0)  # empty pair: usual criterion
+        self.assertEqual(promethee_linear_preference(small, q=0, p=0), 1.0)  # usual criterion
 
-    def test_veto_threshold_in_percent(self):
+    def test_veto_from_the_threshold_on(self):
         df = pd.DataFrame({"cost": [100.0, 130.0]}, index=["cheap", "expensive"])
         directions = {"cost": "min"}
-        # expensive is 30 % worse than cheap
-        self.assertTrue(veto_is_triggered("expensive", "cheap", df, directions, {"cost": 25}))
-        self.assertFalse(veto_is_triggered("expensive", "cheap", df, directions, {"cost": 35}))
+        # expensive is 30 worse than cheap: a veto of 30 applies (>=), 31 not
+        self.assertTrue(veto_is_triggered("expensive", "cheap", df, directions, {"cost": 30}))
+        self.assertFalse(veto_is_triggered("expensive", "cheap", df, directions, {"cost": 31}))
         self.assertFalse(veto_is_triggered("cheap", "expensive", df, directions, {"cost": 25}))
+
+    def test_no_veto_without_a_disadvantage_or_threshold(self):
+        df = pd.DataFrame({"cost": [100.0, 100.0], "other": [1.0, 2.0]}, index=["a", "b"])
+        directions = {"cost": "min", "other": "max"}
+        self.assertFalse(veto_is_triggered("a", "b", df, directions, {"cost": 0}))
+        self.assertFalse(veto_is_triggered("a", "b", df, directions, {"other": None}))
+        self.assertFalse(veto_is_triggered("a", "b", df, directions, {"unused": 1}))
+
+    def test_equal_thresholds_in_promethee(self):
+        """[q, q] thresholds (an UncertainValue without a range) work in PROMETHEE."""
+        df = pd.DataFrame({"cost": [1.0, 2.0]}, index=["A", "B"]).map(UncertainValue)
+        config = McdaConfig(
+            df=df, directions={"cost": "min"}, scenario="deterministic", method="promethee",
+            weight_mode="equal", groups={"All": ["cost"]}, thresholds={"cost": UncertainValue(0.5, 0.5)},
+        )
+        results, _, _ = mcda(config)
+        plt.close("all")
+        self.assertGreater(results["net_flow_scores"].loc["A", "NFS (phi)"], 0)
 
 
 class PairwiseDiagonalTests(TestCase):
