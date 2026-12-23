@@ -11,7 +11,7 @@
 
     {% include "partials/radio_group.html" with field=form.weight_mode label="What is the importance of different criteria?" options=weight_mode_options %}
     {% include "partials/radio_group.html" with field=form.scenario label="How do you want to express the importance?" options=scenario_options %}
-    {% include "partials/radio_group.html" with field=form.method label="Additional settings for comparing alternatives" options=method_options %}
+    {% include "partials/choice_slider.html" with field=form.method label="Apply thresholds? (defined in step 3)" options=method_options %}
     {% include "partials/choice_slider.html" with field=form.veto_type label="Apply a veto if an alternatives has a large disadvantage?" options=veto_type_options %}
 
     {% include "partials/wizard_nav.html" with back_url=back_url %}

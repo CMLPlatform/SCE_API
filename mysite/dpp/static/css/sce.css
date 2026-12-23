@@ -286,4 +286,5 @@ body.auth { background: var(--sce-head); }
 .ts-dual input[type=range]:focus-visible::-webkit-slider-thumb, .ts-veto:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--bs-body-color); outline-offset: 2px; }
 .ts-dual input[type=range]:focus-visible::-moz-range-thumb, .ts-veto:focus-visible::-moz-range-thumb { outline: 2px solid var(--bs-body-color); outline-offset: 2px; }
 
-
+/* Decision support: weight mode images (dss radio_group.html) */
+.option-image { flex: none; align-self: center; width: 110px; height: auto; }

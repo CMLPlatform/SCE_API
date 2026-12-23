@@ -199,6 +199,31 @@ class PdFlowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Must be at least the indifference threshold")
 
+    def test_switches_on_part_2_keep_the_weights(self):
+        session = self.start()
+        part = lambda n: reverse("dss_ui:set-mcda", kwargs={"token": session.token, "part": n})
+        self.client.post(part(1), {"scenario": "deterministic", "method": "simple",
+                                   "weight_mode": "group", "veto_type": "no"})
+        response = self.client.get(part(2))
+        self.assertEqual([s["name"] for s in response.context["switches"]], ["hierarchical", "intervals"])
+        group = session.groups.first().name
+        self.assertRedirects(
+            self.client.post(part(2), {f"group_weight_{group}": "0.4", "switch": "intervals"}), part(2),
+            fetch_redirect_response=False)
+        session.refresh_from_db()
+        self.assertEqual(session.scenario, "bounded")
+        response = self.client.get(part(2))
+        self.assertEqual(response.context["form"].initial[f"group_weight_{group}"], "0.4, 0.4")
+        self.client.post(part(2), {"switch": "hierarchical"})
+        session.refresh_from_db()
+        self.assertEqual(session.weight_mode, "hierarchical")
+        self.assertEqual(McdaDefaults.objects.get(user=self.user).values["weight_mode"], "hierarchical")
+
+    def test_weight_mode_images(self):
+        session = self.start()
+        response = self.client.get(reverse("dss_ui:set-mcda", kwargs={"token": session.token, "part": 1}))
+        for mode in ("equal", "flat", "group", "hierarchical"):
+            self.assertContains(response, f"img/weight_mode/{mode}.svg")
 
     def test_mcda_defaults_prefill_the_next_session(self):
         session = self.start()

@@ -10,7 +10,7 @@
     <span class="importance-pct small text-secondary" aria-live="polite"></span>
   </div>
   {% if range %}
-  {% for bound, bound_label in "lo:least,hi:most"|pairs %}
+  {% for bound, bound_label in "lo:at least,hi:at most"|pairs %}
   <div class="importance-blocks d-flex align-items-center gap-1" data-bound="{{ bound }}" role="group" aria-label="{{ label }}: {{ bound_label }} important">
     <span class="small text-secondary" style="width: 3rem">{{ bound_label }}</span>
     {% for level in "12345" %}<button type="button" class="imp-block" data-level="{{ level }}" aria-label="{{ level }} of 5" aria-pressed="false"></button>{% endfor %}

@@ -12,6 +12,18 @@
     {% csrf_token %}
     {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
 
+    {% if switches %}
+    <div class="d-flex flex-wrap gap-4 mb-3">
+      {% for switch in switches %}
+      <div class="form-check form-switch">
+        <input class="form-check-input" type="checkbox" role="switch" id="switch-{{ switch.name }}" data-switch="{{ switch.name }}"{% if switch.on %} checked{% endif %}>
+        <label class="form-check-label" for="switch-{{ switch.name }}">{{ switch.label }}</label>
+        <noscript><button type="submit" name="switch" value="{{ switch.name }}" class="btn btn-sm btn-link">Switch</button></noscript>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
     {% if session.scenario != "random" and session.weight_mode != "equal" or has_previous %}
     <div class="d-flex flex-wrap gap-2 mb-4">
       {% if has_previous %}
@@ -41,7 +53,7 @@
       {% if session.weight_mode == "hierarchical" %}
       {% include "partials/section_header.html" with title="Importance within each group" hint="The weights of the criteria in a group add up to 100%." %}
       {% for group in groups %}
-      <div class="importance-section card card-body mb-3" data-range="{{ weight_range|yesno:'true,false' }}">
+      <div class="importance-section card card-body mb-3" data-range="{{ weight_range|yesno:'true,false' }}" data-colour-index="{{ forloop.counter0 }}">
         <h3 class="fs-6 mb-2">{{ group|capfirst }}</h3>
         <div class="importance-bar mb-3" aria-hidden="true"></div>
         <div class="row g-3">
@@ -144,4 +156,17 @@
 
 {% block extra_js_end %}
 <script src="{% static 'importance.js' %}"></script>
+<script>
+  /* Switches: post the form with switch=<name>, which keeps the entries */
+  document.querySelectorAll("[data-switch]").forEach(box => {
+    box.addEventListener("change", () => {
+      const input = document.createElement("input");
+      input.type = "hidden";
+      input.name = "switch";
+      input.value = box.dataset.switch;
+      box.form.appendChild(input);
+      box.form.submit();
+    });
+  });
+</script>
 {% endblock %}

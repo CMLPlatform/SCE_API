@@ -626,34 +626,34 @@ def setup_context(session=None) -> dict:
     Hints help users who aren't MCDA experts."""
     return {
         "scenario_options": [
-            {"value": "deterministic", "label": "Deterministic",
-             "hint": "Criteria have a fixed importance (weight)."},
+            {"value": "deterministic", "label": "Fixed",
+             "hint": "Criteria have a fixed importance."},
             {"value": "random",  "label": "Random",
-            "hint": "Uncertain importance, without bounds or constraints."},
-            {"value": "bounded", "label": "Bounded",
-            "hint": "The importance of each criterion is within a range."},
+            "hint": "All possible distributions of importance are tested."},
+            {"value": "bounded", "label": "Interval",
+            "hint": "Give the minimum and maximum weight of criteria."},
             {"value": "ordered", "label": "Ordered",
-            "hint": "The criteria can be ordered by level of importance."},
-            {"value": "bounded_ordered", "label": "Bounded ordered",
-            "hint": "Both lower and upper bounds, and an importance order apply."},
+            "hint": "Rank the criteria from most to least important."},
+            # {"value": "bounded_ordered", "label": "Bounded ordered",
+            # "hint": "Both lower and upper bounds, and an importance order apply."},
         ],
         "method_options": [
-            {"value": "simple", "label": "Simple",
-             "hint": "Define the importance of criteria."},
-            {"value": "promethee_like", "label": "Intermediate",
-             "hint": "Also define indifference thresholds."},
-            {"value": "promethee", "label": "Advanced",
-             "hint": "Also define indifference and preference thresholds."},
+            {"value": "simple", "label": "None",
+             "hint": "Thresholds are ignored."},
+            {"value": "promethee_like", "label": "Indifference",
+             "hint": "Apply indifference thresholds."},
+            {"value": "promethee", "label": "+ Preference",
+             "hint": "Apply indifference and preference thresholds."},
         ],
         "weight_mode_options": [
-            {"value": "equal", "label": "Equal",
+            {"value": "equal", "image": "img/weight_mode/equal.svg", "label": "Equal",
              "hint": "All criteria have the same weight."},
-            {"value": "flat", "label": "Flat",
+            {"value": "flat", "image": "img/weight_mode/flat.svg", "label": "Flat",
              "hint": "One weight per criterion."},
-            {"value": "group", "label": "Group",
+            {"value": "group", "image": "img/weight_mode/group.svg", "label": "Group",
              "hint": "Criteria are grouped; weights are equal within a group."},
-            {"value": "hierarchical", "label": "Hierarchical",
-             "hint": "Group weights × local criterion weights."},
+            {"value": "hierarchical", "image": "img/weight_mode/hierarchical.svg", "label": "Hierarchical",
+             "hint": "Group weights and criterion weights."},
         ],
         # In order of strictness, for the slider
         "veto_type_options": [
@@ -662,10 +662,10 @@ def setup_context(session=None) -> dict:
                      "made up for by the other criteria."},
             {"value": "soft", "label": "Soft",
              "hint": "An alternative that is much worse than another on some criterion "
-                     "(more than its veto threshold) gets a lower score."},
+                     "gets a lower score."},
             {"value": "hard", "label": "Hard",
              "hint": "An alternative that is much worse than another on some criterion "
-                     "(more than its veto threshold) cannot be preferred to it."},
+                     "cannot be preferred to it."},
         ],
     }
 
@@ -692,7 +692,16 @@ def weights_context(session) -> dict:
         for group in group_names
     }
     kinds = [kind for kind, applies in WeightsThresholdsForm.THRESHOLDS if applies(session)]
+    switches = []
+    if session.scenario != "random":
+        if session.weight_mode in ("group", "hierarchical"):
+            switches.append({"name": "hierarchical", "label": "Weights of the criteria within each group",
+                             "on": session.weight_mode == "hierarchical"})
+        if session.scenario in ("deterministic", "bounded"):
+            switches.append({"name": "intervals", "label": "Intervals instead of fixed weights",
+                             "on": session.scenario == "bounded"})
     return {
+        "switches": switches,
         "criteria": [crit.name for crit in criteria],
         "units": {crit.name: crit.unit for crit in criteria},
         "groups": group_names,
@@ -858,6 +867,49 @@ class McdaSettings(UiContextMixin, View):
         ensure_thresholds(session)  # When step 3 was not submitted
         return session, None
 
+    # Switches of part 4.2: {name: (session field, {value: switched value})}
+    SWITCHES = {
+        "hierarchical": ("weight_mode", {"group": "hierarchical", "hierarchical": "group"}),
+        "intervals": ("scenario", {"deterministic": "bounded", "bounded": "deterministic"}),
+    }
+
+    @staticmethod
+    def _draft_key(session) -> str:
+        return f"mcda_draft_{session.token}"
+
+    @staticmethod
+    def _apply_draft(form, draft: dict) -> None:
+        """Fill `form` (part 4.2) with the values entered before a switch,
+        each weight converted to a range or a single value as the form needs."""
+        for name, raw in draft.items():
+            if name not in form.fields or not raw.strip():
+                continue
+            if name.startswith(("group_weight_", "local_weight_")):
+                try:
+                    numbers = [float(x) for x in raw.split(",")]
+                except ValueError:
+                    continue
+                if form.weight_range:
+                    raw = f"{numbers[0]:g}, {numbers[-1]:g}"
+                else:
+                    raw = f"{sum(numbers) / len(numbers):g}"
+            form.initial[name] = raw
+
+    def switch(self, request, session):
+        """Part 4.2: change the weight mode or scenario, keeping the entries."""
+        field, values = self.SWITCHES.get(request.POST.get("switch"), (None, {}))
+        if getattr(session, field or "", None) in values:
+            setattr(session, field, values[getattr(session, field)])
+            session.save(update_fields=[field])
+            if session.user_id:
+                defaults, _ = McdaDefaults.objects.get_or_create(user_id=session.user_id)
+                defaults.update_from(session, (field,))
+            request.session[self._draft_key(session)] = {
+                name: value for name, value in request.POST.items()
+                if name not in ("csrfmiddlewaretoken", "switch")
+            }
+        return redirect("dss_ui:set-mcda", token=session.token, part=2)
+
     def get(self, request, token, part: int):
         session, response = self._check(request, token, part)
         if response:
@@ -867,12 +919,18 @@ class McdaSettings(UiContextMixin, View):
         previous = request.GET.get("previous") == "1"
         if previous:
             messages.info(request, "Your previous settings are filled in. Save to use them.")
-        return self.render_part(request, part, session, self.get_form(part, session, previous=previous))
+        form = self.get_form(part, session, previous=previous)
+        draft = request.session.pop(self._draft_key(session), None) if part == 2 else None
+        if draft:
+            self._apply_draft(form, draft)
+        return self.render_part(request, part, session, form)
 
     def post(self, request, token, part: int):
         session, response = self._check(request, token, part)
         if response:
             return response
+        if part == 2 and "switch" in request.POST:
+            return self.switch(request, session)
         form = self.get_form(part, session, data=request.POST)
         if not form.is_valid():
             return self.render_part(request, part, session, form)
