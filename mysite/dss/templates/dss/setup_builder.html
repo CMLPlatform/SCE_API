@@ -89,7 +89,7 @@
 
     <button type="button" class="btn btn-outline-secondary" id="add-setup"><i class="bi bi-plus-lg" aria-hidden="true"></i>Add setup</button>
 
-    {% url 'dss_ui:stations' as back_url %}
+    {% url 'dss_ui:welcome' as back_url %}
     {% include "partials/wizard_nav.html" with back_url=back_url %}
   </form>
 </div>

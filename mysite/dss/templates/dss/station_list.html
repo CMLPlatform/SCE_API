@@ -4,7 +4,6 @@
 
 {% block content %}
 <div style="max-width: 1080px">
-  {% include "partials/ui_stepper.html" %}
   <div class="page-header">
     <div>
       <h1 class="page-title">Welding stations</h1>
@@ -60,10 +59,15 @@
               <button type="submit" form="edit-{{ station.pk }}" class="btn btn-sm btn-primary">Save</button>
               <a class="btn btn-sm btn-outline-secondary" href="{% url 'dss_ui:stations' %}#station-{{ station.pk }}">Cancel</a>
               {% else %}
-              <a class="btn btn-sm btn-outline-secondary" href="?edit={{ station.pk }}#station-{{ station.pk }}"><i class="bi bi-pencil" aria-hidden="true"></i>Edit</a>
+              <a class="btn btn-sm btn-outline-secondary" href="?edit={{ station.pk }}#station-{{ station.pk }}" title="Edit" aria-label="Edit {{ station }}"><i class="bi bi-pencil" aria-hidden="true"></i></a>
               <form method="post" action="{% url 'dss_ui:station_duplicate' pk=station.pk %}" class="d-inline">
                 {% csrf_token %}
-                <button type="submit" class="btn btn-sm btn-outline-secondary"><i class="bi bi-copy" aria-hidden="true"></i>Copy</button>
+                <button type="submit" class="btn btn-sm btn-outline-secondary" title="Copy" aria-label="Copy {{ station }}"><i class="bi bi-copy" aria-hidden="true"></i></button>
+              </form>
+              <form method="post" action="{% url 'dss_ui:station_delete' pk=station.pk %}" class="d-inline"
+                    onsubmit="return confirm('Delete welding station \'{{ station|escapejs }}\'{% with n=station.setups.count %}{% if n %} and its {{ n }} welding setup{{ n|pluralize }}{% endif %}{% endwith %}?')">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete" aria-label="Delete {{ station }}"><i class="bi bi-trash" aria-hidden="true"></i></button>
               </form>
               {% endif %}
             </td>

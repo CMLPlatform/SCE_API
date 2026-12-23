@@ -381,6 +381,7 @@ class DecisionMatrix(models.Model):
         return self.name
 
     class Meta:
+        verbose_name_plural = "Decision matrices"
         unique_together = ['session', 'name']
 
 class CritGroup(models.Model):
@@ -447,6 +448,9 @@ class Results(models.Model):
 
     def __str__(self):
         return f"Results for {self.title}"
+
+    class Meta:
+        verbose_name = "Results set"
 
     @property
     def expires_at(self):

@@ -4,7 +4,7 @@ managers (KAM). The API views in views.py stay available.
 PD:  welcome → 1 experiments → 3 calculation and performance matrix (with
      the missing values) → 4 MCDA preferences (McdaSettings) → 5 results.
      Step 1 selects the default criteria; step 2 (criteria) is optional.
-KAM: welcome → 1a stations → 1 setups → 2-5 as PD → 6 DPP metadata.
+KAM: welcome → 1 setups → 2-5 as PD → 6 DPP metadata.
 
 All state lives on McdaSession (found by its token); each UI session belongs
 to the user who made it. The current role is kept in the browser session.
@@ -76,8 +76,7 @@ def steps(session: McdaSession | None, role: str, current: str) -> list[dict]:
     calculated = session is not None and session.status in DONE
     complete = calculated and not unfilled_cells(session)
     if role == "kam":
-        first = [("stations", "Stations", url("stations")),
-                 ("select", "1. Setups", url("kam_edit", token=token) if token else url("kam_setups"))]
+        first = [("select", "1. Setups", url("kam_edit", token=token) if token else url("kam_setups"))]
     else:
         first = [("select", "1. Experiments", url("pd_edit", token=token) if token else url("pd_select"))]
     later = [
@@ -95,7 +94,7 @@ def steps(session: McdaSession | None, role: str, current: str) -> list[dict]:
 
 class UiContextMixin(LoginRequiredMixin):
     """The role comes from the decision session; pages shown before a session
-    exists (step 1 and the stations) belong to one role, set by `role`."""
+    exists (step 1, the stations) belong to one role, set by `role`."""
     step_key = ""
     role = None
 
@@ -225,11 +224,10 @@ def start_with_default_criteria(session):
 
 
 # -----------------------------------
-# KAM 1a: welding stations
+# Welding stations (a library page, linked from the sidebar)
 # -----------------------------------
 
 class StationListView(UiContextMixin, ListView):
-    step_key = "stations"
     role = McdaSession.Role.KAM
     model = WeldStation
     template_name = "dss/station_list.html"
@@ -248,7 +246,6 @@ class StationListView(UiContextMixin, ListView):
 class StationCreateView(UiContextMixin, CreateView):
     """Add a welding station by hand. Returns to `?next=` (e.g. the setup
     builder) when that is a page of this site, else to the station list."""
-    step_key = "stations"
     role = McdaSession.Role.KAM
     model = WeldStation
     form_class = StationCreateForm
@@ -299,6 +296,19 @@ class StationEditView(LoginRequiredMixin, View):
             messages.error(request, "Not saved: " + "; ".join(
                 f"{field}: {', '.join(errors)}" for field, errors in form.errors.items()))
         return redirect(f"{reverse('dss_ui:stations')}#station-{pk}")
+
+
+class StationDeleteView(LoginRequiredMixin, View):
+    """Delete a station and, by cascade, its welding setups. Decision
+    alternatives made from those setups keep their values."""
+    def post(self, request, pk):
+        station = get_object_or_404(WeldStation, pk=pk)
+        name = str(station)
+        n_setups = station.setups.count()
+        station.delete()
+        extra = f" and {n_setups} welding setup{'s' if n_setups != 1 else ''}" if n_setups else ""
+        messages.success(request, f"Deleted welding station '{name}'{extra}.")
+        return redirect("dss_ui:stations")
 
 
 # -----------------------------------

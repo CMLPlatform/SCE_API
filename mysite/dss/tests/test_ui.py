@@ -33,14 +33,14 @@ class PdFlowTests(TestCase):
     def test_welcome_starts_either_role(self):
         response = self.client.get(reverse("dss_ui:welcome"))
         self.assertContains(response, reverse("dss_ui:pd_select"))
-        self.assertContains(response, reverse("dss_ui:stations"))
+        self.assertContains(response, reverse("dss_ui:kam_setups"))
 
     def test_pages_without_session_have_their_role(self):
         response = self.client.get(reverse("dss_ui:pd_select"))
         self.assertEqual(response.context["role"], "pd")
         response = self.client.get(reverse("dss_ui:stations"))
         self.assertEqual(response.context["role"], "kam")
-        self.assertEqual(response.context["ui_steps"][0]["key"], "stations")
+        self.assertNotIn("stations", [step["key"] for step in response.context["ui_steps"]])
 
     def test_experiments_grouped_and_warning(self):
         response = self.client.get(reverse("dss_ui:pd_select"))

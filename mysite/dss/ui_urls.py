@@ -15,6 +15,7 @@ urlpatterns = [
     path("kam/stations/new/", v.StationCreateView.as_view(), name="station_create"),
     path("kam/stations/<int:pk>/duplicate/", v.StationDuplicateView.as_view(), name="station_duplicate"),
     path("kam/stations/<int:pk>/edit/", v.StationEditView.as_view(), name="station_edit"),
+    path("kam/stations/<int:pk>/delete/", v.StationDeleteView.as_view(), name="station_delete"),
     path("kam/setups/", v.SetupBuilderView.as_view(), name="kam_setups"),
     path("<uuid:token>/setups/", v.SetupBuilderView.as_view(), name="kam_edit"),
     # Steps 2-4
