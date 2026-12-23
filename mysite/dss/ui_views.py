@@ -407,11 +407,15 @@ def sync_criteria(session, entries: list[dict]) -> bool:
     names = set(session.all_criteria.values_list("name", flat=True))
     changed = bool(existing - keep)
     for entry in entries:
+        group_name = "DPP" if entry["source"] == "dpp" else entry["group"][:100]
         if entry["key"] in existing:
             if entry.get("unit"):  # e.g. a unit that was added to the catalogue
                 session.all_criteria.filter(key=entry["key"], unit="").update(unit=entry["unit"][:30])
+            # e.g. a DPP attribute selected before the DPP groups were merged
+            group, _ = CritGroup.objects.get_or_create(session=session, name=group_name)
+            session.all_criteria.filter(key=entry["key"]).exclude(group=group).update(group=group)
             continue
-        group, _ = CritGroup.objects.get_or_create(session=session, name=entry["group"][:100])
+        group, _ = CritGroup.objects.get_or_create(session=session, name=group_name)
         computable = is_computable(entry, role)
         name = entry["label"]
         if name in names:  # Names must be unique in a session
