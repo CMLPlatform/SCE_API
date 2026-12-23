@@ -11,6 +11,7 @@ KPI entries may have calculated_for: the roles whose calculation provides
 the value (default: every role); other roles enter it by hand.
 """
 import json
+import re
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -26,6 +27,19 @@ PRODUCTIVITY_PREFIX = "productivity:"
 QUALITY_GROUP = "Technical quality"
 PRODUCTIVITY_GROUP = "Productivity"
 GWP_METHOD = "climate change"
+
+# Units of common quality parameters, for experiments that give none
+QUALITY_UNITS = {
+    "porosity": "%",
+    "tensile strength": "MPa",
+    "yield strength": "MPa",
+    "weld depth": "mm",
+    "weld width": "mm",
+    "penetration depth": "mm",
+    "hardness": "HV",
+    "elongation": "%",
+    "surface roughness": "µm",
+}
 
 
 @lru_cache(maxsize=4)
@@ -49,6 +63,18 @@ def is_yes_no(entry: dict) -> bool:
     return entry.get("type") == "binary" or entry.get("field_type") == "boolean"
 
 
+def kpi_unit(kpi: dict) -> str:
+    """The unit of a quality parameter or productivity KPI: its own, else
+    from a "Name (unit)" or "Name [unit]" suffix, else from QUALITY_UNITS."""
+    if kpi.get("unit"):
+        return kpi["unit"]
+    name = kpi["name"].strip()
+    match = re.search(r"[(\[]([^()\[\]]+)[)\]]$", name)
+    if match:
+        return match.group(1).strip()
+    return QUALITY_UNITS.get(name.lower(), "")
+
+
 def _dynamic_entries(alternatives) -> dict[str, list[dict]]:
     """Quality parameters (experiments) and productivity KPIs (setups)
     of the alternatives, each name once."""
@@ -64,7 +90,7 @@ def _dynamic_entries(alternatives) -> dict[str, list[dict]]:
     def entry(prefix, kpi, roles):
         return {
             "key": prefix + kpi["name"], "label": kpi["name"], "source": "kpi",
-            "type": kpi.get("target", "max"), "unit": kpi.get("unit", ""),
+            "type": kpi.get("target", "max"), "unit": kpi_unit(kpi),
             "roles": roles, "enabled": True, "description": "",
         }
     return {

@@ -408,6 +408,8 @@ def sync_criteria(session, entries: list[dict]) -> bool:
     changed = bool(existing - keep)
     for entry in entries:
         if entry["key"] in existing:
+            if entry.get("unit"):  # e.g. a unit that was added to the catalogue
+                session.all_criteria.filter(key=entry["key"], unit="").update(unit=entry["unit"][:30])
             continue
         group, _ = CritGroup.objects.get_or_create(session=session, name=entry["group"][:100])
         computable = is_computable(entry, role)

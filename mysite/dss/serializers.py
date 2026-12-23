@@ -124,6 +124,7 @@ class KpiSerializer(serializers.Serializer):
     name = serializers.CharField()
     value = serializers.CharField()
     target = serializers.CharField()  # Can be "min", "max", or a float value
+    unit = serializers.CharField(required=False, allow_blank=True)
 
     def validate_value(self, value):
         """Value is either a number or a qualitative indicator.

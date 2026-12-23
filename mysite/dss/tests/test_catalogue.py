@@ -164,3 +164,22 @@ class DppValueTests(TestCase):
             self.assertFalse(_present(value), repr(value))
         for value in (0, 0.0, True, "x", [1], {"a": 1}):
             self.assertTrue(_present(value), repr(value))
+
+
+class QualityUnitTests(TestCase):
+    def test_unit_of_a_kpi(self):
+        from ..catalogue import kpi_unit
+        self.assertEqual(kpi_unit({"name": "Strength", "unit": "N"}), "N")       # Its own
+        self.assertEqual(kpi_unit({"name": "Gap width (mm)"}), "mm")              # Suffix
+        self.assertEqual(kpi_unit({"name": "Hardness [HRC]"}), "HRC")
+        self.assertEqual(kpi_unit({"name": "Tensile strength"}), "MPa")          # Known name
+        self.assertEqual(kpi_unit({"name": "porosity"}), "%")
+        self.assertEqual(kpi_unit({"name": "Colour"}), "")
+
+    def test_quality_entries_get_the_unit(self):
+        experiment = create_experiment()
+        experiment.quality_parameters = [{"name": "Weld depth", "value": 2, "target": "max"}]
+        experiment.save()
+        session = McdaSession.objects.create(role="pd")
+        alt = DecisionMatrix.objects.create(session=session, name="a", experiment=experiment)
+        self.assertEqual(entries_by_key("pd", [alt])["quality:Weld depth"]["unit"], "mm")
