@@ -35,6 +35,22 @@ class SetupCycleTimeTests(TestCase):
         self.assertFalse(serializer.is_valid())
         self.assertIn("cycleTime", serializer.errors)
 
+    def test_empty_cycle_time_is_welding_time(self):
+        setup = WeldingSetup(experiment=self.experiment, station=self.station,
+                             cycle_time=None, scrap_rate=0, recyclability="high")
+        setup.full_clean()
+        self.assertEqual(setup.effective_cycle_time, 200)
+        self.assertEqual(setup.as_kpi_input()["cycle_time"], 200)
+        setup.cycle_time = 250
+        self.assertEqual(setup.as_kpi_input()["cycle_time"], 250)
+
+    def test_api_cycle_time_optional(self):
+        payload = setup_payload(self.experiment, self.station)
+        payload.pop("cycleTime", None)
+        serializer = WeldingSetupSerializer(data=payload)
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertIsNone(serializer.save().cycle_time)
+
 
 class ResultsExpiryTests(TestCase):
     def setUp(self):

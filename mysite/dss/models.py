@@ -133,7 +133,10 @@ class WeldingSetup(models.Model):
     experiment = models.ForeignKey(Experiment, on_delete=models.CASCADE, related_name="setups")
     station    = models.ForeignKey(WeldStation, on_delete=models.CASCADE, verbose_name="Welding station", related_name="setups")
     created_at = models.DateTimeField(auto_now_add=True)
-    cycle_time = models.FloatField(validators=[MinValueValidator(0.1)])
+    cycle_time = models.FloatField(
+        null=True, blank=True, validators=[MinValueValidator(0.1)],
+        help_text="Production cycle time (s). Leave empty to use experiment welding time.",
+    )
     scrap_rate = models.FloatField(validators=[MinValueValidator(0), MaxValueValidator(0.99)], help_text="Fraction (0-1) of failed welds.")
     recyclability = models.CharField(max_length=6, help_text='Recyclability of the welded product. "low"/"medium"/"high" or a fraction.')  #FIXME: convert to ChoicesField with QUAL_INDICATORS
     productivity  = models.JSONField(default=list, blank=True)  # [{name, value, target}]
@@ -149,6 +152,13 @@ class WeldingSetup(models.Model):
         if self.experiment_id and self.cycle_time is not None:
             validate_cycle_time(self.experiment, self.cycle_time)
 
+    @property
+    def effective_cycle_time(self) -> float:
+        """The cycle time; when not given, the welding time of the experiment."""
+        if self.cycle_time is not None:
+            return self.cycle_time
+        return self.experiment.weld_length / self.experiment.weld_speed
+
     def merged_productivity(self) -> list[dict]:
         """Productivity KPIs of the station, completed or overruled
         (by name) with those of this setup."""
@@ -161,7 +171,7 @@ class WeldingSetup(models.Model):
         as input to calculate_experiment_kpis and build_supply_chain."""
         data = {**self.experiment.as_kpi_input(), **self.station.as_kpi_input()}
         data.update({
-            "cycle_time": self.cycle_time,
+            "cycle_time": self.effective_cycle_time,
             "scrap_rate": self.scrap_rate,
             "recyclability": self.recyclability,
             "productivity": self.merged_productivity(),

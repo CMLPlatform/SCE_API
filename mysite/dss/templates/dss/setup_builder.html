@@ -8,7 +8,7 @@
   <div class="page-header">
     <div>
       <h1 class="page-title">Welding setups</h1>
-      <p class="page-subtitle">Each column is one setup: an experiment on a welding station. Recommended experiments are listed first.</p>
+      <p class="page-subtitle">Each column is one setup: an experiment on a welding station.</p>
     </div>
     <div class="page-actions">
       <a class="btn btn-outline-secondary" href="{% url 'dss_ui:stations' %}"><i class="bi bi-gear-wide-connected" aria-hidden="true"></i>Stations</a>
@@ -30,6 +30,7 @@
             <tr data-row="title">
               <th scope="col" style="min-width: 140px"><span class="visually-hidden">Field</span></th>
               {% for form in formset %}<th scope="col" style="min-width: 220px">Setup {{ forloop.counter }}</th>{% endfor %}
+              <th scope="col" class="p-0 align-middle" style="width: 1%" id="add-setup-cell"><button type="button" class="btn btn-outline-secondary px-2" id="add-setup" title="Add setup" aria-label="Add setup"><i class="bi bi-plus-lg" aria-hidden="true"></i></button></th>
             </tr>
           </thead>
           <tbody>
@@ -55,7 +56,7 @@
             </tr>
             {% endfor %}
             {% if first.productivity_names %}
-            <tr data-row="productivity-title"><th scope="row" colspan="100" class="pt-3">Productivity <span class="fw-normal text-secondary">— leave empty to use the station's value</span></th></tr>
+            <tr data-row="productivity-title"><th scope="row" colspan="100" class="pt-3">Productivity <span class="fw-normal text-secondary">— leave empty to use the welding station's value</span></th></tr>
             {% for field in first.productivity_fields %}
             <tr data-row="{{ field.name }}">
               <th scope="row" class="fw-normal">{{ field.label }}</th>
@@ -87,8 +88,6 @@
     <template data-row="DELETE"><td>{{ form.DELETE|bs_field }}</td></template>
     {% endwith %}
 
-    <button type="button" class="btn btn-outline-secondary" id="add-setup"><i class="bi bi-plus-lg" aria-hidden="true"></i>Add setup</button>
-
     {% url 'dss_ui:welcome' as back_url %}
     {% include "partials/wizard_nav.html" with back_url=back_url %}
   </form>
@@ -101,13 +100,16 @@
   const form = document.getElementById("setup-form");
   const total = form.querySelector("input[name$='-TOTAL_FORMS']");
   const table = document.getElementById("setup-table");
+  const addCell = document.getElementById("add-setup-cell");
   document.getElementById("add-setup").addEventListener("click", () => {
     const index = parseInt(total.value, 10);
     form.querySelectorAll("template[data-row]").forEach(template => {
       const row = table.querySelector(`tr[data-row="${template.dataset.row}"]`);
       if (!row) return;
       const html = template.innerHTML.replaceAll("__prefix__", index);
-      row.insertAdjacentHTML("beforeend", html);
+      // Title row: insert before the 'add' button. Body rows: insert at the end.
+      if (row.contains(addCell)) addCell.insertAdjacentHTML("beforebegin", html);
+      else row.insertAdjacentHTML("beforeend", html);
     });
     total.value = index + 1;
   });

@@ -248,7 +248,9 @@ class WeldingSetupSerializer(serializers.ModelSerializer):
     """Combines a saved experiment and a saved weld station by ID,
     with the operation data of this combination.
     productivity completes or overrules (by name) the station's productivity."""
-    cycleTime = serializers.FloatField(min_value=0.1, source="cycle_time")
+    cycleTime = serializers.FloatField(
+        min_value=0.1, source="cycle_time", required=False, allow_null=True, default=None,
+        help_text="Cycle time (s). Omit to use experiment welding time.")
     scrapRate = serializers.FloatField(min_value=0, max_value=0.99, source="scrap_rate")
     recyclability = serializers.CharField(max_length=6)
     productivity = serializers.ListField(child=KpiSerializer(), required=False, default=list)
@@ -283,7 +285,8 @@ class WeldingSetupSerializer(serializers.ModelSerializer):
     def validate(self, data):
         validate_setup_power(data["experiment"], data["station"])
         try:
-            validate_cycle_time(data["experiment"], data["cycle_time"])
+            if data.get("cycle_time") is not None:
+                validate_cycle_time(data["experiment"], data["cycle_time"])
         except DjangoValidationError as e:  # cycle_time -> cycleTime
             raise ValidationError({"cycleTime": e.messages}) from e
         return data
@@ -313,7 +316,7 @@ class McdaRequestSerializer(serializers.Serializer):
     thresholds = serializers.DictField(required=False)
     veto_type = serializers.ChoiceField(choices=McdaSession.VetoType.choices, default="no")
     veto_thresholds = serializers.DictField(required=False)  # {"criterion": difference}, like thresholds
-    penalty_factor = serializers.FloatField(min_value=0, default=0.5)  # used if veto_type=="soft"
+    penalty_factor = serializers.FloatField(min_value=0, max_value=1, default=0.5)  # used if veto_type=="soft"
 
     n_samples = serializers.IntegerField(min_value=1, required=False)
     alpha = serializers.FloatField(min_value=0, required=False)

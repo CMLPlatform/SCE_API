@@ -124,13 +124,15 @@ class SetupForm(forms.ModelForm):
     """One welding setup: one column of the setup builder (KAM 1)."""
     preprocesses = forms.MultipleChoiceField(
         required=False, widget=forms.SelectMultiple(attrs={"size": 5}),
-        help_text="Time from the process defaults (range).",
+        label="Pre-processes", help_text="Press 'Ctrl' to select multiple.",
     )
     postprocesses = forms.MultipleChoiceField(
         required=False, widget=forms.SelectMultiple(attrs={"size": 5}),
+        label="Post-processes", help_text="Press 'Ctrl' to select multiple.",
     )
     recyclability = forms.CharField(
-        max_length=6, help_text='"low", "medium", "high" or a fraction (0-1).',
+        max_length=6, initial="high",
+        help_text='"low", "medium", "high" or a fraction (0-1).',
         widget=forms.TextInput(attrs={"list": "recyclability-options"}),
     )
 
@@ -138,6 +140,7 @@ class SetupForm(forms.ModelForm):
         model = WeldingSetup
         fields = ["experiment", "station", "cycle_time", "scrap_rate", "recyclability"]
         labels = {"cycle_time": "Cycle time (s)", "scrap_rate": "Scrap rate (0-1)"}
+        widgets = {"cycle_time": forms.NumberInput(attrs={"placeholder": "welding time"})}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -147,6 +150,8 @@ class SetupForm(forms.ModelForm):
             lambda e: f"{e}{' ★ recommended' if e.recommended else ''}"
         )
         self.fields["station"].queryset = WeldStation.objects.order_by("name", "pk")
+        self.fields["scrap_rate"].initial = 0
+        self.fields["scrap_rate"].help_text = ""
         choices = process_choices()
         self.fields["preprocesses"].choices = choices
         self.fields["postprocesses"].choices = choices
